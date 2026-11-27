@@ -1,0 +1,726 @@
+openapi: 3.1.0
+info:
+  title: Riihimäen seurakunta — Event Linker API
+  description: |
+    Event Linker on Riihimäen seurakunnan (riksunsrk) integraatiopalvelu, joka yhdistää
+    Katrina Kirkko-ERP:n tapahtuma- ja tilavaraustiedot moderniin REST APIin, Tunnus-palveluhakuun
+    sekä Canva Data Connector -rajapintoihin Canva-esitysten automaatiota varten.
+  version: 1.0.0
+  contact:
+    name: Riihimäen seurakunta Viestintä & IT
+    email: it@riihimaenseurakunta.fi
+    url: https://www.riihimaenseurakunta.fi
+
+servers:
+  - url: https://kehitys.riihimaenseurakunta.fi/events
+    description: Staging-ympäristö (kehitys)
+  - url: https://events.riihimaenseurakunta.fi
+    description: Tuotantoympäristö (vps-1)
+  - url: http://localhost:8000
+    description: Paikallinen kehityspalvelin
+
+security:
+  - TunnusBearerAuth: []
+  - {}
+
+tags:
+  - name: Events
+    description: Tapahtumien haku, suodatus ja yksityiskohdat
+  - name: Taxonomies
+    description: Kategoriat, toiminta-alueet, pääryhmät ja tilat
+  - name: Canva Connector
+    description: Canva Data Connector (Autofill & Bulk Create) -päätepisteet
+  - name: Discovery
+    description: Tunnus Service Discovery -manifesti ja metatiedot
+  - name: System
+    description: Terveystarkistukset ja järjestelmän tila
+
+paths:
+  /api/v1/events:
+    get:
+      tags:
+        - Events
+      summary: Hae tapahtumalista suodatettuna
+      description: |
+        Palauttaa normalisoidun ja sivutetun listan tapahtumista Katrina ERP:stä.
+        Tulokset tallennetaan välimuistiin (TTL 10 min).
+      operationId: listEvents
+      parameters:
+        - name: start_date
+          in: query
+          description: Alkupäivä ISO 8601 muodossa (YYYY-MM-DD). Oletus on kuluva päivä.
+          required: false
+          schema:
+            type: string
+            format: date
+            example: "2026-04-01"
+        - name: end_date
+          in: query
+          description: Loppupäivä ISO 8601 muodossa (YYYY-MM-DD). Oletus on start_date + 30 päivää.
+          required: false
+          schema:
+            type: string
+            format: date
+            example: "2026-04-30"
+        - name: category
+          in: query
+          description: Rajaa kategoriaan/toiminta-alueeseen (Katrina 'alue' tai 'alueet')
+          required: false
+          schema:
+            type: string
+            example: "Jumalanpalvelukset"
+        - name: venue
+          in: query
+          description: Rajaa tilaan tai paikkaan (esim. 'Keskuskirkko', 'Pääskypolku')
+          required: false
+          schema:
+            type: string
+            example: "Keskuskirkko"
+        - name: q
+          in: query
+          description: Hakusana otsikosta tai kuvauksesta
+          required: false
+          schema:
+            type: string
+            example: "konsertti"
+        - name: page
+          in: query
+          description: Sivunumero (1-alkuinen)
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: Sivukoko (tulosten määrä)
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: format
+          in: query
+          description: Vastauksen muotoilutaso (full = kaikki tilatiedot ja HTML-kuvaus, compact = vain diasuositukset)
+          required: false
+          schema:
+            type: string
+            enum: [full, compact]
+            default: full
+      responses:
+        '200':
+          description: Onnistunut tapahtumahaku
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedEventList'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '502':
+          $ref: '#/components/responses/KatrinaGatewayError'
+
+  /api/v1/events/{id}:
+    get:
+      tags:
+        - Events
+      summary: Hae yksittäisen tapahtuman tiedot ja valmiit tekstit Canva-dioille
+      description: |
+        Palauttaa tapahtuman täydet tiedot ja automaattisesti muotoillut tekstikatkelmat (snippets),
+        jotka voidaan lisätä yhdellä klikkauksella Canva-esityksen tekstilaatikoihin.
+      operationId: getEventById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Katrinan tapahtumatunnus (esim. '1166')
+          schema:
+            type: string
+            example: "1166"
+      responses:
+        '200':
+          description: Tapahtuman yksityiskohtaiset tiedot ja diasnippetit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventDetail'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '502':
+          $ref: '#/components/responses/KatrinaGatewayError'
+
+  /api/v1/categories:
+    get:
+      tags:
+        - Taxonomies
+      summary: Hae saatavilla olevat kategoriat ja pääryhmät
+      description: Palauttaa Katrinan tapahtumista ja pääryhmistä kootun luettelon suodatusta varten.
+      operationId: listCategories
+      responses:
+        '200':
+          description: Kategoriat ja pääryhmät
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryList'
+
+  /api/v1/venues:
+    get:
+      tags:
+        - Taxonomies
+      summary: Hae saatavilla olevat tilat ja toimipaikat
+      description: Palauttaa seurakunnan tilat, osoitteet ja julkiset nimet suodatusvalikoita varten.
+      operationId: listVenues
+      responses:
+        '200':
+          description: Tilat ja toimipaikat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueList'
+
+  /api/v1/canva/table/upcoming:
+    get:
+      tags:
+        - Canva Connector
+      summary: Canva DataTable -muotoinen taulukko tulevista tapahtumista
+      description: |
+        Muodostaa suoraan Canvan Data Connector -protokollan mukaisen `DataTable`-objektin,
+        jota käytetään Canva Bulk Create / Autofill -toiminnoissa (esim. viikkoilmoitustaulukot ja lehtitaulukot).
+      operationId: getCanvaUpcomingEventsTable
+      parameters:
+        - name: start_date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+          description: Tapahtumien alkupäivä (YYYY-MM-DD)
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 7
+            maximum: 60
+          description: Kuinka monelta päivältä tapahtumat otetaan (esim. 7 = viikkoilmoitukset)
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Valinnainen kategoria (esim. 'Konsertit', 'Lapset ja perheet')
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+          description: Maksimirivimäärä Canvalle
+      responses:
+        '200':
+          description: Canvan `DataTable`-skeeman mukainen taulukko
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvaDataTableResponse'
+
+  /api/v1/canva/table/single/{id}:
+    get:
+      tags:
+        - Canva Connector
+      summary: Canva DataTable -muotoinen taulukko yksittäisestä kohdennetusta tapahtumasta
+      description: |
+        Palauttaa 1-rivisen Canva DataTable -rakenteen, jolla suunnittelija voi yhdistää
+        yhden tapahtuman tiedot diassa oleviin paikkamerkkeihin (Otsikko, Päiväys, Kellonaika, Paikka, Kuvaus, Puhuja/Esiintyjät).
+      operationId: getCanvaSingleEventTable
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Tapahtuman ID
+      responses:
+        '200':
+          description: 1-rivinen Canva DataTable spotlight-dialle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvaDataTableResponse'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /.well-known/tunnus-discovery:
+    get:
+      tags:
+        - Discovery
+      summary: Tunnus Service Discovery -rekisteröintimanifesti
+      description: |
+        Palauttaa Tunnus-identiteetti- ja palveluhakujärjestelmälle standardoidun manifestin,
+        jonka avulla `canva-pieco-app` ja muut seurakunnan palvelut löytävät event-linkerin automaattisesti.
+      operationId: getServiceDiscoveryManifest
+      responses:
+        '200':
+          description: Tunnus Discovery -yhteensopiva palvelukuvaus
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TunnusDiscoveryManifest'
+
+  /health:
+    get:
+      tags:
+        - System
+      summary: Palvelun ja Katrina-yhteyden terveystarkistus
+      description: |
+        Palauttaa event-linker-sovelluksen tilan, välimuistin statuksen sekä
+        taustajärjestelmä Katrinan tavoitettavuuden.
+      operationId: getHealthStatus
+      responses:
+        '200':
+          description: Palvelu toimii normaalisti
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Palvelu tai taustayhteys poissa käytöstä
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+components:
+  securitySchemes:
+    TunnusBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Tunnus OIDC Providerin myöntämä Bearer JWT -token
+
+  responses:
+    BadRequestError:
+      description: Virheelliset kyselyparametrit
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: 400
+            code: INVALID_DATE_RANGE
+            message: "Alkupäivämäärä '2026-05-01' ei voi olla myöhäisempi kuin loppupäivämäärä '2026-04-01'."
+
+    NotFoundError:
+      description: Pyydettyä tapahtumaa tai resurssia ei löytynyt
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: 404
+            code: EVENT_NOT_FOUND
+            message: "Tapahtumaa tunnisteella '9999' ei löydy Katrinasta."
+
+    KatrinaGatewayError:
+      description: Katrinan www-moduuli ei vastaa tai palautti virheen
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: 502
+            code: KATRINA_UNAVAILABLE
+            message: "Katrina ERP -rajapintaan ei saatu yhteyttä. Palautetaan edellinen välimuistitilanne."
+
+  schemas:
+    PaginatedEventList:
+      type: object
+      required:
+        - total
+        - page
+        - limit
+        - items
+        - cached_at
+      properties:
+        total:
+          type: integer
+          example: 45
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        has_next:
+          type: boolean
+          example: true
+        cached_at:
+          type: string
+          format: date-time
+          example: "2026-04-12T07:15:00Z"
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventSummary'
+
+    EventSummary:
+      type: object
+      required:
+        - id
+        - title
+        - start_time
+        - end_time
+        - date_display
+        - time_display
+        - venue
+        - category
+      properties:
+        id:
+          type: string
+          example: "1166"
+        series_id:
+          type: string
+          nullable: true
+          example: "42"
+        title:
+          type: string
+          example: "Messu Keskuskirkossa"
+        start_time:
+          type: string
+          format: date-time
+          example: "2026-04-12T10:00:00+03:00"
+        end_time:
+          type: string
+          format: date-time
+          example: "2026-04-12T11:30:00+03:00"
+        date_display:
+          type: string
+          example: "Su 12.4.2026"
+        time_display:
+          type: string
+          example: "klo 10:00–11:30"
+        venue:
+          type: string
+          example: "Keskuskirkko"
+        venue_address:
+          type: string
+          example: "Hämeenkatu 5, Riihimäki"
+        category:
+          type: string
+          example: "Jumalanpalvelukset"
+        categories:
+          type: array
+          items:
+            type: string
+          example: ["Jumalanpalvelukset", "Musiikki ja konsertit"]
+        link_url:
+          type: string
+          nullable: true
+          example: "https://www.riihimaenseurakunta.fi/tapahtumat/messu-1166"
+
+    EventDetail:
+      allOf:
+        - $ref: '#/components/schemas/EventSummary'
+        - type: object
+          required:
+            - description_clean
+            - slide_snippets
+          properties:
+            description_raw_html:
+              type: string
+              example: "<p>Tervetuloa viettämään sunnuntain messua. Liturgina Matti Meikäläinen...</p>"
+            description_clean:
+              type: string
+              example: "Tervetuloa viettämään sunnuntain messua. Liturgina Matti Meikäläinen, kanttorina Maija Musiikki. Kirkkokahvit seurakuntasalissa messun jälkeen."
+            slide_snippets:
+              $ref: '#/components/schemas/SlideSnippets'
+            rooms:
+              type: array
+              items:
+                $ref: '#/components/schemas/RoomReservation'
+            modified_at:
+              type: string
+              format: date-time
+              example: "2026-03-20T14:15:22+02:00"
+
+    SlideSnippets:
+      type: object
+      description: Valmiiksi muotoillut tekstikokonaisuudet Canva-dioille ja infonäytöille
+      required:
+        - headline
+        - time_and_venue
+        - short_body
+        - full_slide_block
+      properties:
+        headline:
+          type: string
+          example: "Messu Keskuskirkossa"
+        time_and_venue:
+          type: string
+          example: "Sunnuntaina 12.4.2026 klo 10:00 • Keskuskirkko"
+        short_body:
+          type: string
+          example: "Liturgina Matti Meikäläinen, kanttorina Maija Musiikki. Kirkkokahvit seurakuntasalissa."
+        contact_line:
+          type: string
+          example: "Lisätietoja: riihimaenseurakunta.fi/tapahtumat"
+        full_slide_block:
+          type: string
+          example: |
+            Messu Keskuskirkossa
+            Su 12.4.2026 klo 10:00 • Keskuskirkko (Hämeenkatu 5)
+
+            Tervetuloa viettämään sunnuntain messua. Liturgina Matti Meikäläinen, kanttorina Maija Musiikki. Kirkkokahvit tilaisuuden jälkeen.
+
+    RoomReservation:
+      type: object
+      properties:
+        room_id:
+          type: string
+          example: "101"
+        name:
+          type: string
+          example: "Keskuskirkko Kirkkosali"
+        public_name:
+          type: string
+          example: "Keskuskirkko"
+        start_time:
+          type: string
+          example: "09:00"
+        end_time:
+          type: string
+          example: "12:30"
+        address:
+          type: string
+          example: "Hämeenkatu 5"
+        is_primary:
+          type: boolean
+          example: true
+
+    CategoryList:
+      type: object
+      required:
+        - categories
+        - main_groups
+      properties:
+        categories:
+          type: array
+          items:
+            type: string
+          example:
+            - "Jumalanpalvelukset"
+            - "Musiikki ja konsertit"
+            - "Lapset ja perheet"
+            - "Nuoret ja rippikoulu"
+            - "Aikuiset ja diakonia"
+        main_groups:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                example: "1"
+              name:
+                type: string
+                example: "Riihimäen seurakunta"
+
+    VenueList:
+      type: object
+      required:
+        - venues
+      properties:
+        venues:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                example: "101"
+              name:
+                type: string
+                example: "Keskuskirkko"
+              address:
+                type: string
+                example: "Hämeenkatu 5, 11100 Riihimäki"
+              phone:
+                type: string
+                example: "019 7481"
+
+    CanvaDataTableResponse:
+      type: object
+      description: Virallinen Canva Data Connector DataTable -muoto
+      required:
+        - columns
+        - rows
+      properties:
+        columns:
+          type: array
+          items:
+            type: object
+            required:
+              - name
+              - type
+            properties:
+              name:
+                type: string
+                example: "otsikko"
+              type:
+                type: string
+                enum: [string, number, date, boolean, image]
+                example: "string"
+        rows:
+          type: array
+          items:
+            type: object
+            required:
+              - values
+            properties:
+              values:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - type
+                  properties:
+                    type:
+                      type: string
+                      enum: [string, number, date, boolean, image]
+                    value:
+                      oneOf:
+                        - type: string
+                        - type: number
+                        - type: boolean
+                        - type: "null"
+
+    TunnusDiscoveryManifest:
+      type: object
+      required:
+        - id
+        - name
+        - type
+        - url
+        - capabilities
+        - auth
+        - metadata
+      properties:
+        id:
+          type: string
+          example: "event-linker"
+        name:
+          type: string
+          example: "Katrina Event Linker"
+        type:
+          type: string
+          example: "events"
+        venue:
+          type: string
+          example: "all"
+        url:
+          type: string
+          example: "https://events.riihimaenseurakunta.fi"
+        auth:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [none, api_key, bearer, oidc]
+              example: "oidc"
+            audience:
+              type: string
+              example: "event-linker"
+            scopes:
+              type: array
+              items:
+                type: string
+              example: ["events:read", "canva:connector"]
+        capabilities:
+          type: array
+          items:
+            type: string
+          example:
+            - "events"
+            - "calendar"
+            - "canva_connector"
+            - "slide_snippets"
+        metadata:
+          type: object
+          properties:
+            provider:
+              type: string
+              example: "Katrina Kirkko-ERP (M&V Software)"
+            sync_interval_seconds:
+              type: integer
+              example: 600
+            canva_connector:
+              type: object
+              properties:
+                table_endpoints:
+                  type: array
+                  items:
+                    type: string
+                  example:
+                    - "/api/v1/canva/table/upcoming"
+                    - "/api/v1/canva/table/single/{id}"
+
+    HealthStatus:
+      type: object
+      required:
+        - status
+        - katrina_upstream
+        - cache_status
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+          example: "healthy"
+        katrina_upstream:
+          type: object
+          properties:
+            reachable:
+              type: boolean
+              example: true
+            response_time_ms:
+              type: number
+              example: 124.5
+            last_successful_sync:
+              type: string
+              format: date-time
+              example: "2026-04-12T07:10:00Z"
+        cache_status:
+          type: object
+          properties:
+            backend:
+              type: string
+              example: "redis"
+            cached_events_count:
+              type: integer
+              example: 142
+        timestamp:
+          type: string
+          format: date-time
+          example: "2026-04-12T07:15:30Z"
+
+    ErrorResponse:
+      type: object
+      required:
+        - status
+        - code
+        - message
+      properties:
+        status:
+          type: integer
+          example: 400
+        code:
+          type: string
+          example: "INVALID_PARAM"
+        message:
+          type: string
+          example: "Virheellinen pyyntö."
+        details:
+          type: object
+          nullable: true

@@ -1,0 +1,64 @@
+# Riihimäen seurakunta — Katrina Tunneli (`katrina-tunneli`)
+
+**Katrina Tunneli** on Riihimäen seurakunnan (`riksunsrk`) integraatio- ja välityspalvelu, joka yhdistää huhtikuussa 2026 käyttöönotettavan **Katrina Kirkko-ERP:n** (M&V Software Oy) seurakunnan muihin digitaalisiin järjestelmiin.
+
+Palvelu tarjoaa:
+1. **Katrina-integraatiokerroksen:** Hakee, suojaa, normalisoi ja välimuistittaa Katrinan www-moduulirajapinnan tapahtuma-, tila- ja henkilötiedot.
+2. **PostgreSQL-välimuistin ja tilannekuvan:** Tallentaa tapahtumat ja niiden JSON-rakenteet tuotantopalvelimen keskitettyyn PostgreSQL 16 -tietokantaan (`pg.shared.local:5432 / katrina_tunneli_prod`), tarjoten vikasietoisen L2-pysyvyyden, historiatietueet ja offline fallbackin Katrinan huoltojaksojen aikana.
+3. **Modernin REST API:n:** Tarjoaa suodatettavat tapahtumalausekkeet, ISO 8601 -aikaleimat sekä esitysvalmiit tekstikatkelmat (snippets).
+4. **Tunnus-palveluhaun:** Rekisteröityy automaattisesti seurakunnan Tunnus-palveluhakemistoon (`capabilities: ['events', 'calendar', 'canva_connector']`).
+5. **Canva Data Connector -tuen:** Mahdollistaa Canva-esitysten, lehti-ilmoitusten ja viikkotiedotteiden automaattisen muodostamisen Canva Bulk Create- ja Autofill-toiminnoilla `canva-pieco-app`-sovelluksen kautta.
+
+---
+
+## 📚 Dokumentaatio ja tekniset määritykset
+
+- 📋 [**PLAN.md**](./PLAN.md) — Kattava tekninen arkkitehtuuri- ja toteutussuunnitelma.
+- 📐 [**docs/event-linker-api-contract.yaml**](./docs/event-linker-api-contract.yaml) — Täydellinen OpenAPI 3.1.0 -rajapintasopimus.
+- 📖 [**references/katrina-api-specification.md**](./references/katrina-api-specification.md) — Katrinan www-moduulin virallisen spesifikaation (2016) tekninen referenssidokumentaatio.
+
+---
+
+## 🚀 Päätepisteet pähkinänkuoressa
+
+| Metodi | Päätepiste | Kuvaus |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/events` | Suodatettu ja sivutettu tapahtumalista (aikaväli, paikka, kategoria, hakusana) |
+| `GET` | `/api/v1/events/{id}` | Yksittäisen tapahtuman tiedot ja valmiit tekstikatkelmat Canva-dioille |
+| `POST`| `/api/v1/sync` | Manuaalinen tai ajastettu synkronointipyyntö Katrinasta PostgreSQL-kantaan |
+| `GET` | `/api/v1/sync/status` | Viimeisimmän synkronoinnin tila ja tapahtumien kokonaismäärä |
+| `GET` | `/api/v1/categories` | Kategoriat, toiminta-alueet ja pääryhmät |
+| `GET` | `/api/v1/venues` | Seurakunnan tilat, osoitteet ja julkiset nimet |
+| `GET` | `/api/v1/canva/table/upcoming` | Canva DataTable -muotoinen taulukko tulevista tapahtumista (Bulk Create / Autofill) |
+| `GET` | `/api/v1/canva/table/single/{id}` | 1-rivinen Canva DataTable yksittäisen tapahtuman esittelydialle |
+| `GET` | `/.well-known/tunnus-discovery`| Tunnus Service Discovery -rekisteröintimanifesti |
+| `GET` | `/health` | Palvelun, PostgreSQL-tietokannan ja Katrina-yhteyden terveystarkistus |
+
+---
+
+## 🛠️ Paikallinen kehitys ja testaus
+
+### Vaatimukset:
+- Python 3.11+
+- Virtuaaliympäristö (`venv`) tai globaali Python
+
+### Asennus ja käynnistys:
+
+```bash
+# Siirry hakemistoon
+cd dev/katrina-tunneli
+
+# Asenna riippuvuudet
+pip install -r requirements.txt
+
+# Aja yksikkötestit
+pytest -v
+
+# Käynnistä kehityspalvelin
+uvicorn src.main:app --reload --port 8000
+```
+
+Avaa selaimessa:
+- Interaktiivinen Swagger UI: `http://localhost:8000/docs`
+- Terveystarkistus: `http://localhost:8000/health`
+- Tunnus Discovery -manifesti: `http://localhost:8000/.well-known/tunnus-discovery`
