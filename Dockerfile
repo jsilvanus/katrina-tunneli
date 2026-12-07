@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for katrina-tunneli
+# Multi-stage production Dockerfile for simple-event-funnel (SiEvE)
 FROM python:3.12-slim AS builder
 
 WORKDIR /app

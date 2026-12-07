@@ -4,6 +4,15 @@ from httpx import AsyncClient, ASGITransport
 from src.main import app
 
 
+def test_root_links_to_admin():
+    async def _run():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.get("/")
+            assert res.status_code == 200
+            assert "./admin" in res.text
+    asyncio.run(_run())
+
+
 def test_health_endpoint():
     async def _run():
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -22,7 +31,8 @@ def test_tunnus_discovery():
             res = await client.get("/.well-known/tunnus-discovery")
             assert res.status_code == 200
             data = res.json()
-            assert data["id"] == "katrina-tunneli"
+            assert data["id"] == "simple-event-funnel"
+            assert data["name"] == "SiEvE"
             assert data["type"] == "events"
             assert "canva_connector" in data["capabilities"]
             assert "slide_snippets" in data["capabilities"]

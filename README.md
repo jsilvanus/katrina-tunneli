@@ -1,6 +1,6 @@
-# Riihimäen seurakunta — Katrina Tunneli (`katrina-tunneli`)
+# Riihimäen seurakunta — SiEvE (`simple-event-funnel`)
 
-**Katrina Tunneli** on Riihimäen seurakunnan (`riksunsrk`) integraatio- ja välityspalvelu, joka yhdistää huhtikuussa 2026 käyttöönotettavan **Katrina Kirkko-ERP:n** (M&V Software Oy) seurakunnan muihin digitaalisiin järjestelmiin.
+**SiEvE** (`simple-event-funnel`) on Riihimäen seurakunnan (`riksunsrk`) moniasiakaspohjainen tapahtumaintegraatio- ja välityspalvelu (Katrina Kirkko-ERP, Kirkon tapahtumat), joka yhdistää tapahtuma- ja tilavaraustiedot REST APIin, Tunnus-palveluhakuun, Canva Data Connector -rajapintoihin ja MCP-päätepisteisiin.
 
 Palvelu tarjoaa:
 1. **Katrina-integraatiokerroksen:** Hakee, suojaa, normalisoi ja välimuistittaa Katrinan www-moduulirajapinnan tapahtuma-, tila- ja henkilötiedot.
@@ -46,7 +46,7 @@ Palvelu tarjoaa:
 
 ```bash
 # Siirry hakemistoon
-cd dev/katrina-tunneli
+cd dev/simple-event-funnel
 
 # Asenna riippuvuudet
 pip install -r requirements.txt

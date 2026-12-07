@@ -1,0 +1,296 @@
+import os
+import json
+import hmac
+import time
+import logging
+from typing import Dict, Any, Optional, Tuple, List
+import httpx
+import jwt
+from fastapi import HTTPException
+
+from .models import TenantConfig
+
+logger = logging.getLogger("simple-event-funnel.auth")
+
+DEFAULT_TUNNUS_ISSUER = os.getenv("TUNNUS_ISSUER", "https://tunnus.riihimaenseurakunta.fi").rstrip("/")
+DEFAULT_TUNNUS_AUDIENCE = os.getenv("TUNNUS_AUDIENCE", "simple-event-funnel").strip()
+JWKS_CACHE_TTL_SECONDS = 600
+
+# Cache: issuer -> (fetched_at_monotonic, jwks_dict)
+_jwks_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+
+def clear_jwks_cache() -> None:
+    _jwks_cache.clear()
+
+
+async def _fetch_jwks(issuer: str) -> Dict[str, Any]:
+    issuer = issuer.rstrip("/")
+    now = time.monotonic()
+    cached = _jwks_cache.get(issuer)
+    if cached and (now - cached[0]) < JWKS_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        jwks_uri = f"{issuer}/.well-known/jwks.json"
+        try:
+            disc_res = await client.get(f"{issuer}/.well-known/openid-configuration")
+            if disc_res.status_code == 200:
+                disc_data = disc_res.json()
+                if isinstance(disc_data, dict) and disc_data.get("jwks_uri"):
+                    jwks_uri = str(disc_data["jwks_uri"])
+        except Exception as exc:
+            logger.debug("OIDC discovery lookup failed for %s (%s), falling back to %s", issuer, exc, jwks_uri)
+
+        jwks_res = await client.get(jwks_uri)
+        jwks_res.raise_for_status()
+        jwks_data = jwks_res.json()
+        if not isinstance(jwks_data, dict) or "keys" not in jwks_data:
+            raise ValueError("Invalid JWKS payload from Tunnus OIDC provider")
+
+    _jwks_cache[issuer] = (now, jwks_data)
+    return jwks_data
+
+
+def _select_signing_key(jwks: Dict[str, Any], token: str) -> Any:
+    header = jwt.get_unverified_header(token)
+    kid = header.get("kid")
+    keys = jwks.get("keys", [])
+    for jwk_dict in keys:
+        if kid is None or jwk_dict.get("kid") == kid:
+            return jwt.PyJWK.from_dict(jwk_dict).key
+    if kid is not None and len(keys) == 1:
+        return jwt.PyJWK.from_dict(keys[0]).key
+    raise jwt.InvalidTokenError("No matching signing key found in JWKS")
+
+
+async def verify_tunnus_jwt(
+    token: str,
+    issuer: str,
+    audience: Optional[str],
+    required_scope: str = "events:read",
+) -> Dict[str, Any]:
+    """
+    Verifies a service-to-service Bearer JWT issued by Tunnus (client_credentials grant).
+    Requires the 'events:read' service scope, which Tunnus never issues to personal user tokens.
+    """
+    jwks = await _fetch_jwks(issuer)
+    signing_key = _select_signing_key(jwks, token)
+
+    options = {"verify_aud": bool(audience)}
+    decode_kwargs: Dict[str, Any] = {
+        "algorithms": ["RS256", "ES256", "PS256"],
+        "issuer": issuer.rstrip("/"),
+        "options": options,
+    }
+    if audience:
+        decode_kwargs["audience"] = audience
+
+    claims = jwt.decode(token, signing_key, **decode_kwargs)
+    if required_scope:
+        raw_scope = claims.get("scope", "")
+        scopes = raw_scope.split() if isinstance(raw_scope, str) else list(raw_scope or [])
+        if required_scope not in scopes:
+            raise jwt.InvalidTokenError(f"Missing required service scope '{required_scope}'")
+    return claims
+
+
+async def verify_tenant_request_auth(tenant: TenantConfig, bearer_token: Optional[str]) -> None:
+    """Enforces per-tenant authentication when tenant.auth_mode is 'bearer' or 'tunnus'."""
+    if tenant.auth_mode == "none":
+        return
+
+    if not bearer_token:
+        raise HTTPException(
+            status_code=401,
+            detail=f"Authentication required for tenant '{tenant.id}' ({tenant.auth_mode}).",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if tenant.auth_mode == "bearer":
+        expected = tenant.api_bearer_key or ""
+        if not expected or not hmac.compare_digest(bearer_token, expected):
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid bearer key.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return
+
+    if tenant.auth_mode == "tunnus":
+        issuer = (tenant.tunnus_issuer or DEFAULT_TUNNUS_ISSUER).strip().rstrip("/")
+        audience = (tenant.tunnus_audience or DEFAULT_TUNNUS_AUDIENCE).strip() or None
+        try:
+            await verify_tunnus_jwt(bearer_token, issuer=issuer, audience=audience)
+        except Exception as exc:
+            logger.warning("Tunnus JWT validation failed for tenant=%s: %s", tenant.id, exc)
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or expired Tunnus bearer token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
+        return
+
+    raise HTTPException(status_code=500, detail=f"Unsupported auth_mode: {tenant.auth_mode}")
+
+
+# --- Admin Authentication (Legacy Token + OIDC Public Client with Group Mapping) ---
+
+def get_admin_oidc_config() -> Dict[str, Any]:
+    """Reads Admin OIDC public client settings from environment variables."""
+    client_id = os.getenv("ADMIN_OIDC_CLIENT_ID", "").strip()
+    issuer = os.getenv("ADMIN_OIDC_ISSUER", os.getenv("TUNNUS_ISSUER", DEFAULT_TUNNUS_ISSUER)).strip().rstrip("/")
+    scopes = os.getenv("ADMIN_OIDC_SCOPES", "openid profile email groups").strip() or "openid profile email groups"
+
+    admin_groups_raw = os.getenv("ADMIN_OIDC_ADMIN_GROUPS", "katrina-superuser").strip()
+    admin_groups = [g.strip() for g in admin_groups_raw.split(",") if g.strip()]
+    if not admin_groups:
+        admin_groups = ["katrina-superuser"]
+
+    role_map: Dict[str, str] = {g: "admin" for g in admin_groups}
+    role_map_raw = os.getenv("ADMIN_OIDC_ROLE_MAP", "").strip()
+    if role_map_raw:
+        try:
+            parsed = json.loads(role_map_raw)
+            if isinstance(parsed, dict):
+                for k, v in parsed.items():
+                    if isinstance(k, str) and isinstance(v, str):
+                        role_map[k.strip()] = v.strip()
+        except Exception as exc:
+            logger.warning("Invalid ADMIN_OIDC_ROLE_MAP JSON (%s); using default group mapping.", exc)
+
+    return {
+        "enabled": bool(client_id),
+        "issuer": issuer,
+        "client_id": client_id,
+        "scopes": scopes,
+        "admin_groups": admin_groups,
+        "role_map": role_map,
+    }
+
+
+def _extract_groups(claims: Dict[str, Any]) -> List[str]:
+    raw = claims.get("groups", [])
+    if isinstance(raw, list):
+        return [str(g).strip() for g in raw if str(g).strip()]
+    if isinstance(raw, str):
+        return [g.strip() for g in raw.replace(",", " ").split() if g.strip()]
+    return []
+
+
+def map_groups_to_roles(groups: List[str], role_map: Dict[str, str]) -> List[str]:
+    roles: List[str] = []
+    for g in groups:
+        role = role_map.get(g)
+        if role and role not in roles:
+            roles.append(role)
+    return roles
+
+
+async def verify_admin_oidc_jwt(token: str, oidc_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Verifies an OIDC ID/Access JWT for the admin public client and maps groups to roles."""
+    issuer = oidc_cfg["issuer"]
+    client_id = oidc_cfg["client_id"]
+    jwks = await _fetch_jwks(issuer)
+    signing_key = _select_signing_key(jwks, token)
+
+    claims = jwt.decode(
+        token,
+        signing_key,
+        algorithms=["RS256", "ES256", "PS256"],
+        issuer=issuer,
+        options={"verify_aud": False},
+    )
+
+    if claims.get("anonymous") is True:
+        raise PermissionError("Anonymous tokens cannot access admin endpoints.")
+
+    # Verify token was issued for this admin OIDC client (via aud, azp, or client_id)
+    aud = claims.get("aud")
+    azp = claims.get("azp")
+    tok_client_id = claims.get("client_id")
+    aud_matches = (
+        (isinstance(aud, str) and aud == client_id)
+        or (isinstance(aud, list) and client_id in aud)
+        or (azp == client_id)
+        or (tok_client_id == client_id)
+    )
+    if not aud_matches:
+        raise jwt.InvalidAudienceError("Token audience/client_id does not match ADMIN_OIDC_CLIENT_ID.")
+
+    groups = _extract_groups(claims)
+    roles = map_groups_to_roles(groups, oidc_cfg["role_map"])
+    if "admin" not in roles:
+        raise PermissionError(
+            f"Admin role required (e.g. group '{', '.join(oidc_cfg['admin_groups'])}')."
+        )
+
+    return {
+        "auth_method": "oidc",
+        "role": "admin",
+        "roles": roles,
+        "sub": claims.get("sub"),
+        "email": claims.get("email"),
+        "name": claims.get("name"),
+        "groups": groups,
+    }
+
+
+async def authenticate_admin(
+    x_admin_token: Optional[str],
+    authorization: Optional[str],
+) -> Dict[str, Any]:
+    """
+    Authenticates an admin request using either:
+    1. Legacy ADMIN_TOKEN (X-Admin-Token or Authorization: Bearer <ADMIN_TOKEN>)
+    2. OIDC Public Client JWT with group->role mapping (katrina-superuser -> admin)
+    If neither ADMIN_TOKEN nor ADMIN_OIDC_CLIENT_ID is configured, allows open access.
+    """
+    legacy_token = os.getenv("ADMIN_TOKEN", "").strip()
+    oidc_cfg = get_admin_oidc_config()
+
+    if not legacy_token and not oidc_cfg["enabled"]:
+        return {
+            "auth_required": False,
+            "authenticated": True,
+            "auth_method": "none",
+            "user": {"role": "admin", "sub": "local-dev"},
+        }
+
+    bearer_val = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer_val = authorization[7:].strip()
+    header_val = (x_admin_token or "").strip()
+
+    # 1. Legacy ADMIN_TOKEN check
+    if legacy_token:
+        candidate = header_val or bearer_val
+        if candidate and hmac.compare_digest(candidate, legacy_token):
+            return {
+                "auth_required": True,
+                "authenticated": True,
+                "auth_method": "legacy",
+                "user": {"role": "admin", "sub": "legacy-admin"},
+            }
+
+    # 2. OIDC JWT check
+    if oidc_cfg["enabled"] and bearer_val:
+        try:
+            user_info = await verify_admin_oidc_jwt(bearer_val, oidc_cfg)
+            return {
+                "auth_required": True,
+                "authenticated": True,
+                "auth_method": "oidc",
+                "user": user_info,
+            }
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.warning("Admin OIDC JWT validation failed: %s", exc)
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or expired admin OIDC token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
+
+    raise HTTPException(status_code=401, detail="Invalid or missing admin credentials.")

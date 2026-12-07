@@ -1,10 +1,13 @@
 import os
 import logging
+from pathlib import Path as FilePath
 from contextlib import asynccontextmanager
 from datetime import datetime, date, timedelta
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, HTTPException, Query, Path
+from fastapi import FastAPI, HTTPException, Query, Path, Header, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from .models import (
     PaginatedEventList,
@@ -20,39 +23,115 @@ from .models import (
     KatrinaUpstreamStatus,
     CacheStatus,
     SyncResult,
+    TenantConfig,
+    TenantPublicInfo,
+    TenantCreateRequest,
+    TenantUpdateRequest,
+    TenantAdminView,
+    TenantTestResult,
 )
-from .katrina_client import KatrinaClient
-from .normalizer import normalize_event
+from .katrina_client import mask_token, parse_katrina_base_url
+from .adapters import EventSourceAdapter, create_adapter
 from .canva_table import build_upcoming_events_table, build_single_event_table
 from .database import db_manager
+from .auth import verify_tenant_request_auth, authenticate_admin, get_admin_oidc_config
+from .discovery import discovery_client
+from .mcp import (
+    is_platform_mcp_enabled,
+    get_mcp_public_url,
+    build_protected_resource_metadata,
+    verify_mcp_bearer_token,
+    handle_mcp_request,
+)
 
-logger = logging.getLogger("katrina-tunneli")
+logger = logging.getLogger("simple-event-funnel")
 
-katrina = KatrinaClient()
-
-# In-memory L1 cache store for fast response times
-_l1_cache: Dict[str, Any] = {}
-_l1_timestamp: Optional[datetime] = None
+# Per-tenant EventSourceAdapter and L1 cache stores
+_tenant_adapters: Dict[str, EventSourceAdapter] = {}
+_l1_cache: Dict[str, List[EventDetail]] = {}
+_l1_timestamps: Dict[str, datetime] = {}
 L1_CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "120"))
+
+ADMIN_HTML_PATH = FilePath(__file__).resolve().parent / "static" / "admin.html"
+
+
+def get_event_adapter(tenant: TenantConfig) -> EventSourceAdapter:
+    """Returns a cached or freshly constructed EventSourceAdapter for the given tenant."""
+    adapter = _tenant_adapters.get(tenant.id)
+    if adapter is None or not adapter.matches_tenant(tenant):
+        adapter = create_adapter(tenant)
+        _tenant_adapters[tenant.id] = adapter
+    return adapter
+
+
+def invalidate_tenant_cache(tenant_id: str) -> None:
+    _tenant_adapters.pop(tenant_id, None)
+    _l1_cache.pop(tenant_id, None)
+    _l1_timestamps.pop(tenant_id, None)
+
+
+async def build_discovery_registration_payload() -> Dict[str, Any]:
+    """Builds the service payload for active Tunnus discovery registration."""
+    default_t = await db_manager.get_default_tenant()
+    all_tenants = [t for t in await db_manager.list_tenants() if t.enabled]
+    endpoint_url = (
+        (default_t.public_url if default_t and default_t.public_url else None)
+        or os.getenv("PUBLIC_URL", os.getenv("BASE_URL", "https://events.riihimaenseurakunta.fi"))
+    ).strip().rstrip("/")
+    return {
+        "name": "SiEvE",
+        "type": "events",
+        "venue": "parish-wide",
+        "endpoint_url": endpoint_url,
+        "auth": {
+            "type": "oidc",
+            "audience": os.getenv("TUNNUS_AUDIENCE", "simple-event-funnel"),
+            "scopes": ["events:read", "canva:connector"],
+        },
+        "capabilities": ["events", "calendar", "canva_connector", "slide_snippets", "multi_tenant", "mcp"],
+        "metadata": {
+            "provider": "SiEvE (Katrina / Kirkon tapahtumat)",
+            "database": "PostgreSQL 16",
+            "sync_interval_seconds": 600,
+            "default_tenant": default_t.id if default_t else "riihimaki",
+            "tenants": [{"id": t.id, "name": t.name, "source_type": t.source_type, "is_default": t.is_default} for t in all_tenants],
+            "mcp": {
+                "endpoint": "/mcp",
+                "protected_resource_metadata": "/.well-known/oauth-protected-resource",
+            },
+            "canva_connector": {
+                "table_endpoints": [
+                    "/api/v1/canva/table/upcoming",
+                    "/api/v1/canva/table/single/{id}",
+                ]
+            },
+        },
+        "disabled": False,
+    }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: initialize Postgres pool and load initial data
     await db_manager.connect()
-    try:
-        await sync_events_from_upstream()
-    except Exception as exc:
-        logger.warning("Initial upstream sync had warnings: %s", exc)
+    await db_manager.ensure_default_tenant()
+    tenants = await db_manager.list_tenants()
+    for t in tenants:
+        if not t.enabled:
+            continue
+        try:
+            await sync_events_from_upstream(t)
+        except Exception as exc:
+            logger.warning("Initial upstream sync warning for tenant=%s: %s", t.id, exc)
+    discovery_client.start(build_discovery_registration_payload)
     yield
-    # Shutdown: close db pool
+    await discovery_client.stop()
     await db_manager.disconnect()
 
 
 app = FastAPI(
-    title="Riihimäen seurakunta — Katrina Tunneli API",
-    description="Katrina Kirkko-ERP integraatiopalvelu, PostgreSQL-välimuisti, Tunnus-palveluhaku ja Canva Data Connector",
-    version="1.0.0",
+    title="Riihimäen seurakunta — SiEvE (simple-event-funnel) API",
+    description="Multi-tenant event funnel (Katrina, Kirkon tapahtumat), PostgreSQL-välimuisti, Tunnus-palveluhaku, Canva Data Connector, MCP ja Admin UI",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -66,55 +145,152 @@ app.add_middleware(
 )
 
 
-async def sync_events_from_upstream() -> List[EventDetail]:
-    """Fetches raw events from Katrina ERP, normalizes them, and persists to PostgreSQL and L1."""
-    global _l1_cache, _l1_timestamp
-    raw_events = await katrina.fetch_events()
-    normalized: List[EventDetail] = []
-    for raw in raw_events:
-        try:
-            detail = normalize_event(raw)
-            normalized.append(detail)
-        except Exception as e:
-            logger.warning("Skipping malformed event ID=%s: %s", getattr(raw, "id", "?"), e)
-            continue
+bearer_scheme = HTTPBearer(
+    auto_error=False,
+    description="Optional per-tenant Bearer key or Tunnus OIDC JWT (when tenant auth_mode is 'bearer' or 'tunnus')",
+)
 
-    # Sort chronologically
-    normalized.sort(key=lambda x: x.start_time)
 
-    # Save to PostgreSQL / persistent cache
-    await db_manager.save_events(normalized, raw_events)
+async def resolve_tenant(
+    tenant: Optional[str] = Query(None, description="Tenant ID (defaults to configured default tenant)"),
+    x_tenant_id: Optional[str] = Header(None, alias="X-Tenant-ID"),
+) -> TenantConfig:
+    """Resolves the target tenant from ?tenant= query param, X-Tenant-ID header, or default tenant."""
+    await db_manager.ensure_default_tenant()
+    requested = (tenant or x_tenant_id or "").strip()
+    if requested:
+        found = await db_manager.get_tenant(requested)
+        if not found or not found.enabled:
+            raise HTTPException(status_code=404, detail=f"Tenant '{requested}' not found or disabled.")
+        return found
 
-    # Update L1 in-memory cache
-    _l1_cache["events"] = normalized
-    _l1_timestamp = datetime.now()
+    default_tenant = await db_manager.get_default_tenant()
+    if not default_tenant or not default_tenant.enabled:
+        raise HTTPException(status_code=503, detail="No active tenant configured.")
+    return default_tenant
+
+
+async def resolve_authorized_tenant(
+    tenant_cfg: TenantConfig = Depends(resolve_tenant),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+) -> TenantConfig:
+    """Resolves the target tenant and enforces its configured auth_mode ('none', 'bearer', or 'tunnus')."""
+    token = credentials.credentials if credentials else None
+    await verify_tenant_request_auth(tenant_cfg, token)
+    return tenant_cfg
+
+
+async def require_admin(
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """Validates admin credentials via legacy ADMIN_TOKEN or OIDC JWT with admin group mapping."""
+    return await authenticate_admin(x_admin_token, authorization)
+
+
+async def sync_events_from_upstream(tenant: TenantConfig) -> List[EventDetail]:
+    """Fetches and normalizes events via the tenant's EventSourceAdapter, and persists to PostgreSQL and L1."""
+    adapter = get_event_adapter(tenant)
+    normalized, raw_items = await adapter.fetch_events()
+    await db_manager.save_events(normalized, raw_items, tenant_id=tenant.id)
+
+    _l1_cache[tenant.id] = normalized
+    _l1_timestamps[tenant.id] = datetime.now()
     return normalized
 
 
-async def get_all_normalized_events() -> List[EventDetail]:
+async def get_all_normalized_events(tenant: TenantConfig) -> List[EventDetail]:
     """
-    Returns normalized events with multi-tier caching:
-    1. L1 in-memory cache (< 2 min)
+    Returns normalized events for a tenant with multi-tier caching:
+    1. L1 in-memory cache (< L1_CACHE_TTL_SECONDS)
     2. PostgreSQL cache
     3. Live Katrina fetch fallback
     """
-    global _l1_cache, _l1_timestamp
     now = datetime.now()
+    ts = _l1_timestamps.get(tenant.id)
+    if ts and (now - ts).total_seconds() < L1_CACHE_TTL_SECONDS and tenant.id in _l1_cache:
+        return _l1_cache[tenant.id]
 
-    # 1. Check L1 cache
-    if _l1_timestamp and (now - _l1_timestamp).total_seconds() < L1_CACHE_TTL_SECONDS and "events" in _l1_cache:
-        return _l1_cache["events"]
-
-    # 2. Check PostgreSQL cache
-    pg_events = await db_manager.get_all_events()
+    pg_events = await db_manager.get_all_events(tenant_id=tenant.id)
     if pg_events:
-        _l1_cache["events"] = pg_events
-        _l1_timestamp = now
+        _l1_cache[tenant.id] = pg_events
+        _l1_timestamps[tenant.id] = now
         return pg_events
 
-    # 3. Synchronize from Katrina if cache empty
-    return await sync_events_from_upstream()
+    return await sync_events_from_upstream(tenant)
 
+
+def _sanitize_source_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Returns a copy of source_config with secret tokens masked for admin API responses."""
+    out = dict(cfg or {})
+    if isinstance(out.get("bearer_token"), str) and out["bearer_token"]:
+        out["has_bearer_token"] = True
+        out["bearer_token"] = mask_token(out["bearer_token"])
+    if isinstance(out.get("headers"), dict):
+        sanitized_headers = dict(out["headers"])
+        for hk, hv in list(sanitized_headers.items()):
+            if hk.lower() in ("authorization", "x-api-key") and isinstance(hv, str) and hv:
+                sanitized_headers[hk] = mask_token(hv)
+        out["headers"] = sanitized_headers
+    return out
+
+
+def _to_admin_view(t: TenantConfig, sync_info: Dict[str, Any], client_health: Dict[str, Any]) -> TenantAdminView:
+    return TenantAdminView(
+        id=t.id,
+        name=t.name,
+        source_type=t.source_type,
+        source_config=_sanitize_source_config(t.source_config),
+        base_url=t.base_url,
+        srktunnus=t.srktunnus,
+        srknimi=t.srknimi,
+        has_tunnus=bool(t.tunnus),
+        tunnus_masked=mask_token(t.tunnus),
+        paaryhma=t.paaryhma,
+        events_endpoint=t.events_endpoint,
+        groups_endpoint=t.groups_endpoint,
+        mock_mode=t.mock_mode,
+        auth_mode=t.auth_mode,
+        has_api_bearer_key=bool(t.api_bearer_key),
+        api_bearer_key_masked=mask_token(t.api_bearer_key),
+        tunnus_issuer=t.tunnus_issuer,
+        tunnus_audience=t.tunnus_audience,
+        mcp_enabled=t.mcp_enabled,
+        enabled=t.enabled,
+        is_default=t.is_default,
+        public_url=t.public_url,
+        created_at=t.created_at,
+        updated_at=t.updated_at,
+        sync_status=sync_info.get("status"),
+        cached_events_count=sync_info.get("item_count", 0),
+        last_sync=sync_info.get("last_sync"),
+        last_error=client_health.get("last_error") or sync_info.get("error"),
+    )
+
+
+# --- Public Tenant Discovery ---
+
+@app.get("/api/v1/tenants", response_model=List[TenantPublicInfo], tags=["Tenants"])
+async def list_public_tenants():
+    """Returns enabled tenants available through SiEvE (no secrets exposed)."""
+    await db_manager.ensure_default_tenant()
+    tenants = await db_manager.list_tenants()
+    return [
+        TenantPublicInfo(
+            id=t.id,
+            name=t.name,
+            source_type=t.source_type,
+            is_default=t.is_default,
+            auth_mode=t.auth_mode,
+            mcp_enabled=t.mcp_enabled,
+            public_url=t.public_url,
+        )
+        for t in tenants
+        if t.enabled
+    ]
+
+
+# --- Event Endpoints ---
 
 @app.get("/api/v1/events", response_model=PaginatedEventList, tags=["Events"])
 async def list_events(
@@ -126,23 +302,19 @@ async def list_events(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     format: str = Query("full", pattern="^(full|compact)$"),
+    tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant),
 ):
-    """
-    Fetches filtered list of church events from Katrina / PostgreSQL cache.
-    """
-    events = await get_all_normalized_events()
+    """Fetches filtered list of church events for the resolved tenant."""
+    events = await get_all_normalized_events(tenant_cfg)
 
-    # Filter by start_date
     if start_date:
         start_iso = start_date.isoformat()
         events = [e for e in events if e.start_time[:10] >= start_iso]
 
-    # Filter by end_date
     if end_date:
         end_iso = end_date.isoformat()
         events = [e for e in events if e.start_time[:10] <= end_iso]
 
-    # Filter by category
     if category and category.lower() != "kaikki":
         cat_lower = category.lower()
         events = [
@@ -150,12 +322,10 @@ async def list_events(
             if cat_lower in e.category.lower() or any(cat_lower in c.lower() for c in e.categories)
         ]
 
-    # Filter by venue
     if venue and venue.lower() != "kaikki":
         v_lower = venue.lower()
         events = [e for e in events if v_lower in e.venue.lower()]
 
-    # Filter by keyword
     if q:
         q_lower = q.lower()
         events = [
@@ -185,22 +355,24 @@ async def list_events(
         for e in page_items
     ]
 
+    cached_ts = _l1_timestamps.get(tenant_cfg.id)
     return PaginatedEventList(
         total=total,
         page=page,
         limit=limit,
         has_next=(offset + limit) < total,
-        cached_at=_l1_timestamp.isoformat() if _l1_timestamp else datetime.now().isoformat(),
+        cached_at=cached_ts.isoformat() if cached_ts else datetime.now().isoformat(),
         items=summary_items,
     )
 
 
 @app.get("/api/v1/events/{id}", response_model=EventDetail, tags=["Events"])
-async def get_event_by_id(id: str = Path(..., description="Katrina event ID")):
-    """
-    Returns single event details with slide snippets.
-    """
-    events = await get_all_normalized_events()
+async def get_event_by_id(
+    id: str = Path(..., description="Katrina event ID"),
+    tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant),
+):
+    """Returns single event details with slide snippets."""
+    events = await get_all_normalized_events(tenant_cfg)
     for ev in events:
         if ev.id == id:
             return ev
@@ -208,37 +380,55 @@ async def get_event_by_id(id: str = Path(..., description="Katrina event ID")):
 
 
 @app.post("/api/v1/sync", response_model=SyncResult, tags=["Sync"])
-async def trigger_sync():
-    """
-    Manually triggers an immediate synchronization from Katrina ERP to PostgreSQL.
-    """
-    events = await sync_events_from_upstream()
-    status_info = await db_manager.get_sync_status()
+async def trigger_sync(
+    all_tenants: bool = Query(False, alias="all", description="Sync all enabled tenants"),
+    tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant),
+):
+    """Manually triggers an immediate synchronization from Katrina ERP to PostgreSQL."""
+    if all_tenants:
+        tenants = [t for t in await db_manager.list_tenants() if t.enabled]
+        total_count = 0
+        for t in tenants:
+            synced = await sync_events_from_upstream(t)
+            total_count += len(synced)
+        status_info = await db_manager.get_sync_status(tenant_id=tenant_cfg.id)
+        return SyncResult(
+            status="ok",
+            events_count=total_count,
+            synced_at=datetime.now().isoformat(),
+            backend=status_info.get("backend", "in-memory"),
+            tenant_id="all",
+        )
+
+    events = await sync_events_from_upstream(tenant_cfg)
+    status_info = await db_manager.get_sync_status(tenant_id=tenant_cfg.id)
     return SyncResult(
         status="ok",
         events_count=len(events),
         synced_at=datetime.now().isoformat(),
         backend=status_info.get("backend", "in-memory"),
+        tenant_id=tenant_cfg.id,
     )
 
 
 @app.get("/api/v1/sync/status", tags=["Sync"])
-async def get_sync_status():
-    """Returns database sync status and last execution timestamp."""
-    return await db_manager.get_sync_status()
+async def get_sync_status(tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant)):
+    """Returns database sync status and last execution timestamp for the resolved tenant."""
+    return await db_manager.get_sync_status(tenant_id=tenant_cfg.id)
 
 
 @app.get("/api/v1/categories", response_model=CategoryList, tags=["Taxonomies"])
-async def list_categories():
-    """Returns available categories and main groups."""
-    events = await get_all_normalized_events()
+async def list_categories(tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant)):
+    """Returns available categories and main groups for the resolved tenant."""
+    events = await get_all_normalized_events(tenant_cfg)
     cats = set()
     for e in events:
         cats.add(e.category)
         for c in e.categories:
             cats.add(c)
 
-    main_groups = await katrina.fetch_main_groups()
+    adapter = get_event_adapter(tenant_cfg)
+    main_groups = await adapter.fetch_main_groups()
     return CategoryList(
         categories=sorted(list(cats)),
         main_groups=main_groups,
@@ -246,9 +436,9 @@ async def list_categories():
 
 
 @app.get("/api/v1/venues", response_model=VenueList, tags=["Taxonomies"])
-async def list_venues():
-    """Returns unique venues extracted from events and reservations."""
-    events = await get_all_normalized_events()
+async def list_venues(tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant)):
+    """Returns unique venues extracted from events and reservations for the resolved tenant."""
+    events = await get_all_normalized_events(tenant_cfg)
     venues_dict = {}
     for e in events:
         if e.venue and e.venue not in venues_dict:
@@ -266,11 +456,10 @@ async def get_canva_upcoming_events_table(
     days: int = Query(7, ge=1, le=60),
     category: Optional[str] = None,
     limit: int = Query(20, ge=1, le=100),
+    tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant),
 ):
-    """
-    Returns a Canva DataTable for Canva Bulk Create / Autofill.
-    """
-    events = await get_all_normalized_events()
+    """Returns a Canva DataTable for Canva Bulk Create / Autofill."""
+    events = await get_all_normalized_events(tenant_cfg)
     base_date = start_date or date.today()
     end_date = base_date + timedelta(days=days)
 
@@ -287,36 +476,42 @@ async def get_canva_upcoming_events_table(
 
 
 @app.get("/api/v1/canva/table/single/{id}", response_model=CanvaDataTable, tags=["Canva Connector"])
-async def get_canva_single_event_table(id: str = Path(...)):
-    """
-    Returns a 1-row Canva DataTable for a single event spotlight slide.
-    """
-    event = await get_event_by_id(id)
+async def get_canva_single_event_table(
+    id: str = Path(...),
+    tenant_cfg: TenantConfig = Depends(resolve_authorized_tenant),
+):
+    """Returns a 1-row Canva DataTable for a single event spotlight slide."""
+    event = await get_event_by_id(id=id, tenant_cfg=tenant_cfg)
     return build_single_event_table(event)
 
 
 @app.get("/.well-known/tunnus-discovery", response_model=TunnusDiscoveryManifest, tags=["Discovery"])
-async def get_tunnus_discovery_manifest():
-    """
-    Returns the Tunnus Service Discovery manifest for automatic endpoint discovery.
-    """
-    base_url = os.getenv("PUBLIC_URL", os.getenv("BASE_URL", "https://events.riihimaenseurakunta.fi"))
+async def get_tunnus_discovery_manifest(tenant_cfg: TenantConfig = Depends(resolve_tenant)):
+    """Returns the Tunnus Service Discovery manifest for automatic endpoint discovery."""
+    base_url = tenant_cfg.public_url or os.getenv("PUBLIC_URL", os.getenv("BASE_URL", "https://events.riihimaenseurakunta.fi"))
+    all_tenants = [t for t in await db_manager.list_tenants() if t.enabled]
     return TunnusDiscoveryManifest(
-        id="katrina-tunneli",
-        name="Katrina Tunneli",
+        id="simple-event-funnel",
+        name="SiEvE",
         type="events",
         venue="all",
         url=base_url,
         auth=ServiceAuth(
             type="oidc",
-            audience="katrina-tunneli",
+            audience="simple-event-funnel",
             scopes=["events:read", "canva:connector"],
         ),
-        capabilities=["events", "calendar", "canva_connector", "slide_snippets"],
+        capabilities=["events", "calendar", "canva_connector", "slide_snippets", "multi_tenant", "mcp"],
         metadata={
             "provider": "Katrina Kirkko-ERP (M&V Software)",
             "database": "PostgreSQL 16",
             "sync_interval_seconds": 600,
+            "default_tenant": tenant_cfg.id,
+            "tenants": [{"id": t.id, "name": t.name, "is_default": t.is_default} for t in all_tenants],
+            "mcp": {
+                "endpoint": "/mcp",
+                "protected_resource_metadata": "/.well-known/oauth-protected-resource",
+            },
             "canva_connector": {
                 "table_endpoints": [
                     "/api/v1/canva/table/upcoming",
@@ -328,11 +523,13 @@ async def get_tunnus_discovery_manifest():
 
 
 @app.get("/health", response_model=HealthStatus, tags=["System"])
-async def get_health_status():
+async def get_health_status(tenant_cfg: TenantConfig = Depends(resolve_tenant)):
     """Health check endpoint for Traefik and monitoring."""
-    events = await get_all_normalized_events()
-    k_health = katrina.get_health()
-    sync_status = await db_manager.get_sync_status()
+    events = await get_all_normalized_events(tenant_cfg)
+    adapter = get_event_adapter(tenant_cfg)
+    k_health = adapter.get_health()
+    sync_status = await db_manager.get_sync_status(tenant_id=tenant_cfg.id)
+    tenants = await db_manager.list_tenants()
 
     status_str = "healthy"
     if not k_health.get("reachable", True) and not k_health.get("mock_mode", False):
@@ -352,4 +549,378 @@ async def get_health_status():
             last_sync=sync_status.get("last_sync"),
         ),
         timestamp=datetime.now().isoformat(),
+        tenant_id=tenant_cfg.id,
+        tenants_count=len(tenants),
+    )
+
+
+# --- Root & Admin Endpoints & UI ---
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def serve_root():
+    """Root landing page linking to the Admin UI and API docs."""
+    return HTMLResponse(
+        content="""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SiEvE — simple-event-funnel</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 3rem auto; max-width: 600px; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+    a { color: #0b57d0; font-weight: 600; }
+    ul { padding-left: 1.25rem; }
+    li { margin-bottom: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>SiEvE (simple-event-funnel)</h1>
+  <p>Multi-tenant event funnel for Katrina and Kirkon tapahtumat.</p>
+  <ul>
+    <li><a href="./admin">Admin UI (/admin)</a></li>
+    <li><a href="./docs">API Docs (/docs)</a></li>
+    <li><a href="./health">Health Check (/health)</a></li>
+    <li><a href="./api/v1/tenants">Public Tenants (/api/v1/tenants)</a></li>
+  </ul>
+</body>
+</html>"""
+    )
+
+
+@app.get("/admin", response_class=HTMLResponse, tags=["Admin UI"], include_in_schema=False)
+@app.get("/admin/", response_class=HTMLResponse, tags=["Admin UI"], include_in_schema=False)
+async def serve_admin_ui():
+    """Serves the multi-tenant configuration Admin UI."""
+    if not ADMIN_HTML_PATH.exists():
+        raise HTTPException(status_code=500, detail="Admin UI template missing.")
+    return HTMLResponse(content=ADMIN_HTML_PATH.read_text(encoding="utf-8"))
+
+
+@app.get("/api/v1/admin/auth/status", tags=["Admin"])
+async def admin_auth_status(
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+):
+    """Reports admin auth configuration (legacy + OIDC public client) and current caller status."""
+    legacy_enabled = bool(os.getenv("ADMIN_TOKEN", "").strip())
+    oidc_cfg = get_admin_oidc_config()
+    oidc_public = {
+        "enabled": oidc_cfg["enabled"],
+        "issuer": oidc_cfg["issuer"] if oidc_cfg["enabled"] else None,
+        "client_id": oidc_cfg["client_id"] if oidc_cfg["enabled"] else None,
+        "scopes": oidc_cfg["scopes"] if oidc_cfg["enabled"] else None,
+        "admin_groups": oidc_cfg["admin_groups"],
+    }
+
+    if not legacy_enabled and not oidc_cfg["enabled"]:
+        return {
+            "auth_required": False,
+            "authenticated": True,
+            "auth_method": "none",
+            "user": {"role": "admin", "sub": "local-dev"},
+            "legacy_enabled": False,
+            "oidc": oidc_public,
+        }
+
+    try:
+        auth_res = await authenticate_admin(x_admin_token, authorization)
+        return {
+            "auth_required": True,
+            "authenticated": True,
+            "auth_method": auth_res.get("auth_method"),
+            "user": auth_res.get("user"),
+            "legacy_enabled": legacy_enabled,
+            "oidc": oidc_public,
+        }
+    except HTTPException as exc:
+        return {
+            "auth_required": True,
+            "authenticated": False,
+            "auth_method": None,
+            "user": None,
+            "error": exc.detail if exc.status_code == 403 else None,
+            "legacy_enabled": legacy_enabled,
+            "oidc": oidc_public,
+        }
+
+
+@app.get("/api/v1/admin/tenants", response_model=List[TenantAdminView], tags=["Admin"], dependencies=[Depends(require_admin)])
+async def admin_list_tenants():
+    """Lists all configured tenants with masked Katrina tokens and sync status."""
+    await db_manager.ensure_default_tenant()
+    tenants = await db_manager.list_tenants()
+    views: List[TenantAdminView] = []
+    for t in tenants:
+        sync_info = await db_manager.get_sync_status(tenant_id=t.id)
+        client_health = get_event_adapter(t).get_health()
+        views.append(_to_admin_view(t, sync_info, client_health))
+    return views
+
+
+@app.post("/api/v1/admin/tenants", response_model=TenantAdminView, status_code=201, tags=["Admin"], dependencies=[Depends(require_admin)])
+async def admin_create_tenant(payload: TenantCreateRequest):
+    """Creates a new Katrina www-module tenant configuration."""
+    await db_manager.ensure_default_tenant()
+    existing = await db_manager.get_tenant(payload.id)
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Tenant '{payload.id}' already exists.")
+
+    srktunnus = payload.srktunnus
+    srknimi = payload.srknimi
+    if payload.source_type == "katrina" and (not srktunnus or not srknimi):
+        parsed_unit, parsed_name = parse_katrina_base_url(payload.base_url)
+        srktunnus = srktunnus or parsed_unit
+        srknimi = srknimi or parsed_name
+
+    tenant = TenantConfig(
+        id=payload.id,
+        name=payload.name.strip(),
+        source_type=payload.source_type,
+        source_config=payload.source_config,
+        base_url=payload.base_url.strip().rstrip("/"),
+        srktunnus=srktunnus,
+        srknimi=srknimi,
+        tunnus=payload.tunnus,
+        paaryhma=payload.paaryhma.strip() if payload.paaryhma else None,
+        events_endpoint=payload.events_endpoint.strip().lstrip("/"),
+        groups_endpoint=payload.groups_endpoint.strip().lstrip("/"),
+        mock_mode=payload.mock_mode,
+        auth_mode=payload.auth_mode,
+        api_bearer_key=payload.api_bearer_key,
+        tunnus_issuer=payload.tunnus_issuer.strip().rstrip("/") if payload.tunnus_issuer else None,
+        tunnus_audience=payload.tunnus_audience.strip() if payload.tunnus_audience else None,
+        mcp_enabled=payload.mcp_enabled,
+        enabled=payload.enabled,
+        is_default=payload.is_default,
+        public_url=payload.public_url.strip() if payload.public_url else None,
+    )
+    saved = await db_manager.upsert_tenant(tenant)
+    invalidate_tenant_cache(saved.id)
+    await discovery_client.refresh()
+    sync_info = await db_manager.get_sync_status(tenant_id=saved.id)
+    client_health = get_event_adapter(saved).get_health()
+    return _to_admin_view(saved, sync_info, client_health)
+
+
+@app.get("/api/v1/admin/tenants/{tenant_id}", response_model=TenantAdminView, tags=["Admin"], dependencies=[Depends(require_admin)])
+async def admin_get_tenant(tenant_id: str):
+    """Returns configuration details for a single tenant (with masked Katrina token)."""
+    await db_manager.ensure_default_tenant()
+    t = await db_manager.get_tenant(tenant_id)
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found.")
+    sync_info = await db_manager.get_sync_status(tenant_id=t.id)
+    client_health = get_event_adapter(t).get_health()
+    return _to_admin_view(t, sync_info, client_health)
+
+
+@app.put("/api/v1/admin/tenants/{tenant_id}", response_model=TenantAdminView, tags=["Admin"], dependencies=[Depends(require_admin)])
+async def admin_update_tenant(tenant_id: str, payload: TenantUpdateRequest):
+    """Updates an existing tenant's Katrina www-module endpoints, IDs, or settings."""
+    await db_manager.ensure_default_tenant()
+    existing = await db_manager.get_tenant(tenant_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found.")
+
+    updates: Dict[str, Any] = {}
+    if payload.name is not None:
+        updates["name"] = payload.name.strip()
+    if payload.source_type is not None:
+        updates["source_type"] = payload.source_type
+    if payload.source_config is not None:
+        merged_cfg = dict(payload.source_config)
+        merged_cfg.pop("has_bearer_token", None)
+        existing_cfg = dict(existing.source_config or {})
+        if not merged_cfg.get("bearer_token") and existing_cfg.get("bearer_token"):
+            merged_cfg["bearer_token"] = existing_cfg["bearer_token"]
+        updates["source_config"] = merged_cfg
+    if payload.base_url is not None:
+        updates["base_url"] = payload.base_url.strip().rstrip("/")
+    if payload.srktunnus is not None:
+        updates["srktunnus"] = payload.srktunnus.strip() or None
+    if payload.srknimi is not None:
+        updates["srknimi"] = payload.srknimi.strip() or None
+    if payload.tunnus is not None:
+        updates["tunnus"] = payload.tunnus
+    if payload.paaryhma is not None:
+        updates["paaryhma"] = payload.paaryhma.strip() or None
+    if payload.events_endpoint is not None:
+        updates["events_endpoint"] = payload.events_endpoint.strip().lstrip("/")
+    if payload.groups_endpoint is not None:
+        updates["groups_endpoint"] = payload.groups_endpoint.strip().lstrip("/")
+    if payload.mock_mode is not None:
+        updates["mock_mode"] = payload.mock_mode
+    if payload.auth_mode is not None:
+        updates["auth_mode"] = payload.auth_mode
+    if payload.api_bearer_key is not None:
+        updates["api_bearer_key"] = payload.api_bearer_key
+    if payload.tunnus_issuer is not None:
+        updates["tunnus_issuer"] = payload.tunnus_issuer.strip().rstrip("/") or None
+    if payload.tunnus_audience is not None:
+        updates["tunnus_audience"] = payload.tunnus_audience.strip() or None
+    if payload.mcp_enabled is not None:
+        updates["mcp_enabled"] = payload.mcp_enabled
+    if payload.enabled is not None:
+        updates["enabled"] = payload.enabled
+    if payload.is_default is not None:
+        updates["is_default"] = payload.is_default
+    if payload.public_url is not None:
+        updates["public_url"] = payload.public_url.strip() or None
+
+    updated_tenant = existing.model_copy(update=updates)
+    saved = await db_manager.upsert_tenant(updated_tenant)
+    invalidate_tenant_cache(saved.id)
+    await discovery_client.refresh()
+    sync_info = await db_manager.get_sync_status(tenant_id=saved.id)
+    client_health = get_event_adapter(saved).get_health()
+    return _to_admin_view(saved, sync_info, client_health)
+
+
+@app.delete("/api/v1/admin/tenants/{tenant_id}", tags=["Admin"], dependencies=[Depends(require_admin)])
+async def admin_delete_tenant(tenant_id: str):
+    """Deletes a tenant and its cached events."""
+    await db_manager.ensure_default_tenant()
+    tenants = await db_manager.list_tenants()
+    if len(tenants) <= 1 and any(t.id == tenant_id for t in tenants):
+        raise HTTPException(status_code=400, detail="Cannot delete the last remaining tenant.")
+
+    deleted = await db_manager.delete_tenant(tenant_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found.")
+    invalidate_tenant_cache(tenant_id)
+    await discovery_client.refresh()
+    return {"status": "deleted", "tenant_id": tenant_id}
+
+
+@app.post("/api/v1/admin/tenants/{tenant_id}/sync", response_model=SyncResult, tags=["Admin"], dependencies=[Depends(require_admin)])
+async def admin_sync_tenant(tenant_id: str):
+    """Triggers an immediate upstream sync for the specified tenant."""
+    await db_manager.ensure_default_tenant()
+    t = await db_manager.get_tenant(tenant_id)
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found.")
+    events = await sync_events_from_upstream(t)
+    status_info = await db_manager.get_sync_status(tenant_id=t.id)
+    return SyncResult(
+        status="ok",
+        events_count=len(events),
+        synced_at=datetime.now().isoformat(),
+        backend=status_info.get("backend", "in-memory"),
+        tenant_id=t.id,
+    )
+
+
+@app.post("/api/v1/admin/tenants/{tenant_id}/test", response_model=TenantTestResult, tags=["Admin"], dependencies=[Depends(require_admin)])
+async def admin_test_tenant(tenant_id: str):
+    """Tests connectivity to the tenant's Katrina www-module endpoints."""
+    await db_manager.ensure_default_tenant()
+    t = await db_manager.get_tenant(tenant_id)
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found.")
+    adapter = create_adapter(t)
+    result = await adapter.test_connection()
+    return TenantTestResult(tenant_id=t.id, **result)
+
+
+# --- Platform (Superuser) & Per-Tenant (Public) MCP Endpoints ---
+
+@app.get("/.well-known/oauth-protected-resource", tags=["MCP"])
+@app.get("/.well-known/oauth-protected-resource/mcp", tags=["MCP"])
+async def mcp_protected_resource_metadata(request: Request):
+    """RFC 9728 Protected Resource Metadata pointing MCP clients to Tunnus OIDC."""
+    public_url = get_mcp_public_url(str(request.base_url))
+    return build_protected_resource_metadata(public_url, "/mcp")
+
+
+@app.get("/.well-known/oauth-protected-resource/{tenant_id}/mcp", tags=["MCP"])
+async def mcp_tenant_protected_resource_metadata(request: Request, tenant_id: str):
+    """RFC 9728 Protected Resource Metadata for a specific tenant's MCP endpoint."""
+    public_url = get_mcp_public_url(str(request.base_url))
+    return build_protected_resource_metadata(public_url, f"/{tenant_id}/mcp")
+
+
+async def _dispatch_mcp(request: Request, scoped_tenant: Optional[TenantConfig]) -> Response:
+    public_url = get_mcp_public_url(str(request.base_url))
+    auth_header = request.headers.get("authorization", "")
+    auth_ctx: Dict[str, Any] = {
+        "authenticated": False,
+        "is_anonymous": False,
+        "is_staff": False,
+        "is_superuser": False,
+        "raw_token": None,
+    }
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            auth_ctx = await verify_mcp_bearer_token(token)
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        )
+
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}},
+        )
+
+    response_payload = await handle_mcp_request(
+        payload=payload,
+        auth_ctx=auth_ctx,
+        public_url=public_url,
+        get_events_fn=get_all_normalized_events,
+        sync_fn=sync_events_from_upstream,
+        get_client_fn=get_event_adapter,
+        scoped_tenant=scoped_tenant,
+    )
+    if response_payload is None:
+        return Response(status_code=202)
+    return JSONResponse(content=response_payload)
+
+
+@app.post("/mcp", tags=["MCP"])
+async def mcp_endpoint(
+    request: Request,
+    tenant: Optional[str] = Query(None, description="Optional tenant ID for per-tenant public MCP"),
+    x_tenant_id: Optional[str] = Header(None, alias="X-Tenant-ID"),
+):
+    """
+    Stateless Streamable HTTP MCP endpoint:
+    - Without tenant: Platform-level MCP (superuser only, toggleable via PLATFORM_MCP_ENABLED).
+    - With ?tenant=<id> or X-Tenant-ID: Per-tenant public MCP (toggleable per tenant via mcp_enabled).
+    """
+    requested = (tenant or x_tenant_id or "").strip()
+    if requested:
+        await db_manager.ensure_default_tenant()
+        t_cfg = await db_manager.get_tenant(requested)
+        if not t_cfg or not t_cfg.enabled or not t_cfg.mcp_enabled:
+            raise HTTPException(status_code=404, detail=f"MCP is not available for tenant '{requested}'.")
+        return await _dispatch_mcp(request, scoped_tenant=t_cfg)
+
+    if not is_platform_mcp_enabled():
+        raise HTTPException(status_code=404, detail="Platform MCP is disabled.")
+    return await _dispatch_mcp(request, scoped_tenant=None)
+
+
+@app.post("/{tenant_id}/mcp", tags=["MCP"])
+async def mcp_tenant_endpoint(request: Request, tenant_id: str):
+    """Per-tenant public MCP endpoint (toggleable per tenant via mcp_enabled)."""
+    await db_manager.ensure_default_tenant()
+    t_cfg = await db_manager.get_tenant(tenant_id)
+    if not t_cfg or not t_cfg.enabled or not t_cfg.mcp_enabled:
+        raise HTTPException(status_code=404, detail=f"MCP is not available for tenant '{tenant_id}'.")
+    return await _dispatch_mcp(request, scoped_tenant=t_cfg)
+
+
+@app.api_route("/mcp", methods=["GET", "PUT", "DELETE", "PATCH"], include_in_schema=False)
+@app.api_route("/{tenant_id}/mcp", methods=["GET", "PUT", "DELETE", "PATCH"], include_in_schema=False)
+async def mcp_method_not_allowed():
+    return JSONResponse(
+        status_code=405,
+        headers={"Allow": "POST"},
+        content={"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": "Method not allowed. Use POST."}},
     )

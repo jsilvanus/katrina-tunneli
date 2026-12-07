@@ -1,0 +1,1766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SiEvE — Tenant Admin</title>
+  <style>
+    :root {
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --surface-muted: #f0f3f6;
+      --border: #d0d7de;
+      --border-strong: #767676;
+      --text: #1f2328;
+      --text-muted: #59636e;
+      --primary: #0b57d0;
+      --primary-hover: #0842a0;
+      --danger: #b42318;
+      --danger-hover: #912018;
+      --success: #116329;
+      --success-bg: #dafbe1;
+      --warn: #7d4e00;
+      --warn-bg: #fff8c5;
+      --error-bg: #ffebe9;
+      --radius: 10px;
+      --shadow: 0 4px 20px rgba(15, 23, 42, 0.08);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    .container {
+      max-width: 1180px;
+      margin-inline: auto;
+      padding: 1.5rem 1rem 3rem;
+    }
+
+    header.page-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-block-end: 1.5rem;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      line-height: 1.25;
+    }
+
+    .brand p {
+      margin: 0.25rem 0 0;
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    button, .btn {
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.95rem;
+      min-height: 48px;
+      padding: 0.625rem 1rem;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      text-decoration: none;
+    }
+
+    button:hover, .btn:hover {
+      background: var(--surface-muted);
+    }
+
+    button.btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+
+    button.btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    button.btn-danger {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #ffffff;
+    }
+
+    button.btn-danger:hover {
+      background: var(--danger-hover);
+      border-color: var(--danger-hover);
+    }
+
+    button.btn-sm {
+      min-height: 40px;
+      padding: 0.375rem 0.75rem;
+      font-size: 0.875rem;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, .table-wrapper:focus-visible {
+      outline: 3px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 1.25rem;
+    }
+
+    .status-banner {
+      margin-block-end: 1rem;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-weight: 500;
+    }
+
+    .status-banner[data-tone="success"] {
+      background: var(--success-bg);
+      border-color: #82e09a;
+      color: var(--success);
+    }
+
+    .status-banner[data-tone="error"] {
+      background: var(--error-bg);
+      border-color: #ffaba8;
+      color: var(--danger);
+    }
+
+    .status-banner[data-tone="info"] {
+      background: var(--warn-bg);
+      border-color: #ead38a;
+      color: var(--warn);
+    }
+
+    .status-banner:empty {
+      display: none;
+    }
+
+    /* Responsive Table */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(640px, 75vh);
+      container-type: inline-size;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      text-align: left;
+    }
+
+    caption {
+      padding: 1rem 1.25rem 0.5rem;
+      text-align: left;
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--text);
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--surface-muted);
+    }
+
+    th, td {
+      padding: 0.875rem 1rem;
+      border-block-end: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    thead th {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-muted);
+      border-block-start: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--surface);
+      font-weight: 600;
+      min-width: 170px;
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td {
+      border-block-end: none;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.875rem;
+    }
+
+    .subtext {
+      display: block;
+      color: var(--text-muted);
+      font-size: 0.85rem;
+      font-weight: 400;
+      margin-block-start: 0.15rem;
+      word-break: break-word;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge-ok {
+      background: var(--success-bg);
+      color: var(--success);
+      border-color: #9be9a8;
+    }
+
+    .badge-warn {
+      background: var(--warn-bg);
+      color: var(--warn);
+      border-color: #ead38a;
+    }
+
+    .badge-off {
+      background: var(--surface-muted);
+      color: var(--text-muted);
+      border-color: var(--border);
+    }
+
+    .row-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+    }
+
+    @container (width < 680px) {
+      table, thead, tbody, tr, th, td {
+        display: block;
+      }
+
+      thead {
+        display: none;
+      }
+
+      tr {
+        margin: 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        background: var(--surface);
+      }
+
+      tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--surface-muted);
+        border-block-end: 1px solid var(--border);
+      }
+
+      table {
+        --label-2: "Katrina WWW Endpoint";
+        --label-3: "Module IDs";
+        --label-4: "Status";
+        --label-5: "Sync";
+        --label-6: "Actions";
+      }
+
+      td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 600; color: var(--text-muted); display: block; font-size: 0.8rem; }
+      td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 600; color: var(--text-muted); display: block; font-size: 0.8rem; }
+      td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 600; color: var(--text-muted); display: block; font-size: 0.8rem; }
+      td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 600; color: var(--text-muted); display: block; font-size: 0.8rem; }
+      td:nth-child(6)::before { content: var(--label-6) ": "; font-weight: 600; color: var(--text-muted); display: block; font-size: 0.8rem; margin-block-end: 0.25rem; }
+    }
+
+    /* Dialogs */
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0;
+      width: min(680px, calc(100vw - 2rem));
+      max-height: calc(100dvh - 2rem);
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+      background: rgba(15, 23, 42, 0.55);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    .dialog-header {
+      padding: 1.15rem 1.25rem;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .dialog-header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+    }
+
+    .dialog-body {
+      padding: 1.25rem;
+      overflow-y: auto;
+      max-height: calc(100dvh - 12rem);
+    }
+
+    .dialog-footer {
+      padding: 1rem 1.25rem;
+      border-block-start: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      background: var(--surface-muted);
+    }
+
+    /* Forms */
+    .field {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.3rem;
+      margin-block-end: 1.15rem;
+    }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.85rem;
+    }
+
+    label {
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+
+    input[type="text"],
+    input[type="url"],
+    input[type="password"],
+    select {
+      font: inherit;
+      font-size: max(1rem, 1em);
+      min-height: 48px;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      width: 100%;
+    }
+
+    input[readonly] {
+      background: var(--surface-muted);
+      color: var(--text-muted);
+    }
+
+    input:user-invalid,
+    input[aria-invalid="true"] {
+      border-color: var(--danger);
+      background: #fff8f8;
+    }
+
+    .hint {
+      font-size: 0.83rem;
+      color: var(--text-muted);
+    }
+
+    .field-error {
+      font-size: 0.83rem;
+      color: var(--danger);
+      font-weight: 600;
+      min-height: 1.1em;
+    }
+
+    .password-row {
+      display: flex;
+      gap: 0.5rem;
+      align-items: stretch;
+    }
+
+    .password-row input {
+      flex: 1 1 auto;
+    }
+
+    fieldset {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.9rem 1rem 0.25rem;
+      margin: 0 0 1.15rem;
+    }
+
+    legend {
+      font-weight: 700;
+      font-size: 0.92rem;
+      padding-inline: 0.4rem;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-block-end: 0.85rem;
+      min-height: 44px;
+    }
+
+    .checkbox-row input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--primary);
+      flex: 0 0 auto;
+    }
+
+    .checkbox-row label {
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .auth-gate {
+      max-width: 440px;
+      margin: 4rem auto;
+    }
+
+    .visually-hidden {
+      position: absolute;
+      clip-path: inset(50%);
+      overflow: hidden;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      padding: 0;
+      border: 0;
+      white-space: nowrap;
+    }
+
+    pre.diag-box {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem;
+      overflow-x: auto;
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="page-header">
+      <div class="brand">
+        <h1>SiEvE — Multi-Tenant Admin</h1>
+        <p><span class="mono">simple-event-funnel</span>: Configure parish tenants, event source adapters, endpoints, and authentication.</p>
+      </div>
+      <div class="header-actions" id="main-actions" hidden>
+        <a class="btn" href="./docs" target="_blank" rel="noopener">API Docs</a>
+        <button type="button" id="sync-all-btn">Sync All Enabled</button>
+        <button type="button" class="btn-primary" id="new-tenant-btn">+ Add Tenant</button>
+        <button type="button" id="logout-btn" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <div id="status-banner" class="status-banner" role="status" aria-live="polite"></div>
+
+    <!-- Admin Authentication Gate (Legacy ADMIN_TOKEN and/or OIDC Public Client) -->
+    <section id="auth-gate" class="card auth-gate" hidden>
+      <h2>Admin Authentication Required</h2>
+      <div id="oidc-auth-section" hidden>
+        <p class="hint">Sign in with your Tunnus staff account (requires an admin group such as <span class="mono" id="oidc-admin-groups-hint">katrina-superuser</span>).</p>
+        <p><button type="button" id="oidc-login-btn" class="btn-primary">Login with Tunnus (OIDC)</button></p>
+      </div>
+      <div id="legacy-auth-section" hidden>
+        <p class="hint">Or enter the legacy <span class="mono">ADMIN_TOKEN</span> configured for this SiEvE instance.</p>
+        <form id="auth-form">
+          <div class="field">
+            <label for="admin-token-input">Admin Token <span aria-hidden="true">*</span></label>
+            <div class="password-row">
+              <input
+                id="admin-token-input"
+                name="admin_token"
+                type="password"
+                autocomplete="current-password"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                required
+              >
+              <button type="button" id="toggle-admin-token" aria-pressed="false" aria-label="Show admin token">Show</button>
+            </div>
+          </div>
+          <button type="submit" class="btn-primary">Unlock with Token</button>
+        </form>
+      </div>
+      <div id="auth-error" class="field-error" aria-live="polite" style="margin-block-start: 0.75rem;"></div>
+    </section>
+
+    <!-- Tenants Table -->
+    <main id="admin-main" hidden>
+      <div tabindex="0" role="region" aria-labelledby="tenants-table-caption" class="table-wrapper">
+        <table>
+          <caption id="tenants-table-caption">Configured Katrina Tenants</caption>
+          <thead>
+            <tr>
+              <th>Tenant</th>
+              <th>Katrina WWW Endpoint</th>
+              <th>Module IDs</th>
+              <th>Status</th>
+              <th>Sync &amp; Cache</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="tenants-tbody"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <!-- Create / Edit Tenant Modal -->
+  <dialog id="tenant-dialog" closedby="closerequest" aria-labelledby="tenant-dialog-title">
+    <div class="dialog-header">
+      <h1 id="tenant-dialog-title">Add Tenant</h1>
+      <button type="button" class="btn-sm" id="close-tenant-dialog" aria-label="Close dialog">Close</button>
+    </div>
+    <form id="tenant-form" novalidate>
+      <div class="dialog-body">
+        <div class="field-row">
+          <div class="field">
+            <label for="f-id">Tenant ID (slug) <span aria-hidden="true">*</span></label>
+            <input
+              type="text"
+              id="f-id"
+              name="id"
+              required
+              pattern="^[a-z0-9][a-z0-9_-]{0,62}$"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="f-id-hint f-id-err"
+              autofocus
+            >
+            <span id="f-id-hint" class="hint">Lowercase letters, numbers, - or _ (e.g. <span class="mono">riihimaki</span>). Used in <span class="mono">?tenant=...</span>.</span>
+            <span id="f-id-err" class="field-error"></span>
+          </div>
+
+          <div class="field">
+            <label for="f-name">Display Name <span aria-hidden="true">*</span></label>
+            <input
+              type="text"
+              id="f-name"
+              name="name"
+              required
+              maxlength="200"
+              aria-describedby="f-name-err"
+            >
+            <span id="f-name-err" class="field-error"></span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="f-source-type">Event Source Adapter</label>
+          <select id="f-source-type" name="source_type">
+            <option value="katrina">katrina (Katrina Kirkko-ERP www-module)</option>
+            <option value="kirkon-tapahtumat">kirkon-tapahtumat (Kirkon tapahtumat API)</option>
+          </select>
+        </div>
+
+        <fieldset>
+          <legend id="source-legend">Event Source Configuration</legend>
+          <div id="katrina-only-fields">
+            <div class="field-row">
+              <div class="field">
+                <label for="f-srktunnus">Organization ID (<span class="mono">srktunnus</span>)</label>
+                <input
+                  type="text"
+                  id="f-srktunnus"
+                  name="srktunnus"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="f-srktunnus-hint"
+                >
+                <span id="f-srktunnus-hint" class="hint">e.g. <span class="mono">srk</span> in <span class="mono">/data/{srktunnus}/{srknimi}/lehteen</span></span>
+              </div>
+
+              <div class="field">
+                <label for="f-srknimi">Parish URL Name (<span class="mono">srknimi</span>)</label>
+                <input
+                  type="text"
+                  id="f-srknimi"
+                  name="srknimi"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="f-srknimi-hint"
+                >
+                <span id="f-srknimi-hint" class="hint">e.g. <span class="mono">riihimaki</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div id="kirkon-tapahtumat-only-fields" hidden>
+            <div class="field-row">
+              <div class="field">
+                <label for="f-kt-org-id">Org / Parish ID (<span class="mono">org_id</span>)</label>
+                <input
+                  type="text"
+                  id="f-kt-org-id"
+                  name="kt_org_id"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="f-kt-org-id-hint"
+                >
+                <span id="f-kt-org-id-hint" class="hint">Sent as <span class="mono">?parish=&lt;org_id&gt;</span> (slug or numeric ID).</span>
+              </div>
+
+              <div class="field">
+                <label for="f-kt-bearer-token">Upstream Bearer Token</label>
+                <div class="password-row">
+                  <input
+                    type="password"
+                    id="f-kt-bearer-token"
+                    name="kt_bearer_token"
+                    autocomplete="new-password"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    aria-describedby="f-kt-bearer-token-hint"
+                  >
+                  <button type="button" id="toggle-f-kt-bearer" aria-pressed="false" aria-label="Show upstream bearer token">Show</button>
+                </div>
+                <span id="f-kt-bearer-token-hint" class="hint">Sent as <span class="mono">Authorization: Bearer &lt;token&gt;</span>. Leave blank when editing to keep existing.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="f-base-url">Katrina Base URL <span aria-hidden="true">*</span></label>
+            <div class="password-row">
+              <input
+                type="url"
+                id="f-base-url"
+                name="base_url"
+                required
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="f-base-url-hint f-base-url-err"
+              >
+              <button type="button" id="build-url-btn" class="btn-sm">Build from IDs</button>
+            </div>
+            <span id="f-base-url-hint" class="hint">Full base path: <span class="mono">https://www.katrina.fi/data/{srktunnus}/{srknimi}/lehteen</span></span>
+            <span id="f-base-url-err" class="field-error"></span>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="f-events-endpoint">Events Endpoint</label>
+              <input
+                type="text"
+                id="f-events-endpoint"
+                name="events_endpoint"
+                required
+                value="lehteen.php"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              >
+            </div>
+            <div class="field">
+              <label for="f-groups-endpoint">Main Groups Endpoint</label>
+              <input
+                type="text"
+                id="f-groups-endpoint"
+                name="groups_endpoint"
+                required
+                value="paaryhmat.php"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              >
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="f-tunnus">Katrina API Token (<span class="mono">tunnus</span>)</label>
+              <div class="password-row">
+                <input
+                  type="password"
+                  id="f-tunnus"
+                  name="tunnus"
+                  autocomplete="new-password"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="f-tunnus-hint"
+                >
+                <button type="button" id="toggle-f-tunnus" aria-pressed="false" aria-label="Show Katrina token">Show</button>
+              </div>
+              <span id="f-tunnus-hint" class="hint">Leave blank when editing to keep existing token.</span>
+            </div>
+
+            <div class="field">
+              <label for="f-paaryhma">Default Main Group ID (<span class="mono">paaryhma</span>)</label>
+              <input
+                type="text"
+                id="f-paaryhma"
+                name="paaryhma"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="f-paaryhma-hint"
+              >
+              <span id="f-paaryhma-hint" class="hint">Optional filter passed as <span class="mono">?paaryhma=...</span></span>
+            </div>
+          </div>
+          <div class="field" id="source-config-field">
+            <label for="f-source-config">Source Adapter Config (JSON, optional)</label>
+            <input
+              type="text"
+              id="f-source-config"
+              name="source_config"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="f-source-config-hint"
+            >
+            <span id="f-source-config-hint" class="hint">Optional JSON object (e.g. <span class="mono">{"params": {"parish": "123"}, "headers": {}}</span>).</span>
+          </div>
+        </fieldset>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="f-mock-mode">Mock Mode</label>
+            <select id="f-mock-mode" name="mock_mode">
+              <option value="auto">auto (mock if token missing or unreachable)</option>
+              <option value="never">never (strict live Katrina upstream)</option>
+              <option value="always">always (simulated parish events)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="f-public-url">Public URL (optional)</label>
+            <input
+              type="url"
+              id="f-public-url"
+              name="public_url"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            >
+          </div>
+        </div>
+
+        <fieldset>
+          <legend>API Consumer Authentication (Optional)</legend>
+          <div class="checkbox-row">
+            <input type="radio" id="auth-none" name="auth_mode" value="none" checked>
+            <label for="auth-none">Off (public access, default)</label>
+          </div>
+          <div class="checkbox-row">
+            <input type="radio" id="auth-bearer" name="auth_mode" value="bearer">
+            <label for="auth-bearer">Bearer key (<span class="mono">Authorization: Bearer &lt;key&gt;</span>)</label>
+          </div>
+          <div class="checkbox-row">
+            <input type="radio" id="auth-tunnus" name="auth_mode" value="tunnus">
+            <label for="auth-tunnus">Tunnus OIDC JWT (<span class="mono">Authorization: Bearer &lt;jwt&gt;</span>)</label>
+          </div>
+
+          <div id="auth-bearer-fields" hidden>
+            <div class="field">
+              <label for="f-api-bearer-key">API Bearer Key</label>
+              <div class="password-row">
+                <input
+                  type="password"
+                  id="f-api-bearer-key"
+                  name="api_bearer_key"
+                  autocomplete="new-password"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="f-api-bearer-key-hint"
+                >
+                <button type="button" id="toggle-f-bearer-key" aria-pressed="false" aria-label="Show bearer key">Show</button>
+                <button type="button" id="gen-bearer-key-btn" class="btn-sm">Generate</button>
+              </div>
+              <span id="f-api-bearer-key-hint" class="hint">Leave blank when editing to keep existing bearer key.</span>
+            </div>
+          </div>
+
+          <div id="auth-tunnus-fields" hidden>
+            <div class="field-row">
+              <div class="field">
+                <label for="f-tunnus-issuer">Tunnus OIDC Issuer (optional)</label>
+                <input
+                  type="url"
+                  id="f-tunnus-issuer"
+                  name="tunnus_issuer"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="f-tunnus-issuer-hint"
+                >
+                <span id="f-tunnus-issuer-hint" class="hint">Defaults to <span class="mono">https://tunnus.riihimaenseurakunta.fi</span></span>
+              </div>
+              <div class="field">
+                <label for="f-tunnus-audience">Expected JWT Audience (optional)</label>
+                <input
+                  type="text"
+                  id="f-tunnus-audience"
+                  name="tunnus_audience"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="f-tunnus-audience-hint"
+                >
+                <span id="f-tunnus-audience-hint" class="hint">Defaults to <span class="mono">simple-event-funnel</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="field" id="source-config-field">
+            <label for="f-source-config">Source Adapter Config (JSON, optional)</label>
+            <input
+              type="text"
+              id="f-source-config"
+              name="source_config"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="f-source-config-hint"
+            >
+            <span id="f-source-config-hint" class="hint">Optional JSON object (e.g. <span class="mono">{"params": {"parish": "123"}, "headers": {}}</span>).</span>
+          </div>
+        </fieldset>
+
+        <div class="checkbox-row">
+          <input type="checkbox" id="f-mcp-enabled" name="mcp_enabled" checked>
+          <label for="f-mcp-enabled">Enable public per-tenant MCP (<span class="mono">/&lt;tenant&gt;/mcp</span>)</label>
+        </div>
+
+        <div class="checkbox-row">
+          <input type="checkbox" id="f-enabled" name="enabled" checked>
+          <label for="f-enabled">Enabled (accepts API requests and syncs)</label>
+        </div>
+
+        <div class="checkbox-row">
+          <input type="checkbox" id="f-is-default" name="is_default">
+          <label for="f-is-default">Default tenant (used when <span class="mono">?tenant=</span> is omitted)</label>
+        </div>
+
+        <div id="form-error-summary" class="field-error" aria-live="polite"></div>
+      </div>
+
+      <div class="dialog-footer">
+        <button type="button" id="cancel-tenant-btn">Cancel</button>
+        <button type="submit" class="btn-primary" id="save-tenant-btn">Save Tenant</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Delete Confirmation Modal -->
+  <dialog id="delete-dialog" closedby="closerequest" aria-labelledby="delete-dialog-title">
+    <div class="dialog-header">
+      <h1 id="delete-dialog-title">Delete Tenant?</h1>
+    </div>
+    <form method="dialog">
+      <div class="dialog-body">
+        <p id="delete-dialog-desc">Are you sure you want to delete this tenant and its cached events?</p>
+      </div>
+      <div class="dialog-footer">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="delete" class="btn-danger">Delete Tenant</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Test Connection Result Modal -->
+  <dialog id="test-dialog" closedby="any" aria-labelledby="test-dialog-title">
+    <div class="dialog-header">
+      <h1 id="test-dialog-title">Katrina Connection Test</h1>
+      <button type="button" class="btn-sm" id="close-test-dialog" aria-label="Close dialog">Close</button>
+    </div>
+    <div class="dialog-body" id="test-dialog-body"></div>
+    <div class="dialog-footer">
+      <button type="button" id="ok-test-dialog" class="btn-primary">Done</button>
+    </div>
+  </dialog>
+
+  <script>
+    (() => {
+      // Compute base path so this works both at /admin and behind a Traefik prefix like /katrina/admin
+      const rawPath = window.location.pathname.replace(/\/+$/, "");
+      const basePath = rawPath.endsWith("/admin") ? rawPath.slice(0, -"/admin".length) : "";
+      const apiBase = `${basePath}/api/v1/admin`;
+
+      const TOKEN_KEY = "sieve_admin_token";
+      const OIDC_TOKEN_KEY = "sieve_admin_oidc_token";
+      const PKCE_VERIFIER_KEY = "sieve_pkce_verifier";
+      const PKCE_STATE_KEY = "sieve_pkce_state";
+      let adminToken = sessionStorage.getItem(TOKEN_KEY) || "";
+      let oidcToken = sessionStorage.getItem(OIDC_TOKEN_KEY) || "";
+      let authConfig = null;
+      let tenantsCache = [];
+      let editingTenantId = null;
+      let pendingDeleteId = null;
+
+      const statusBanner = document.getElementById("status-banner");
+      const authGate = document.getElementById("auth-gate");
+      const oidcAuthSection = document.getElementById("oidc-auth-section");
+      const legacyAuthSection = document.getElementById("legacy-auth-section");
+      const oidcLoginBtn = document.getElementById("oidc-login-btn");
+      const oidcAdminGroupsHint = document.getElementById("oidc-admin-groups-hint");
+      const logoutBtn = document.getElementById("logout-btn");
+      const authForm = document.getElementById("auth-form");
+      const adminTokenInput = document.getElementById("admin-token-input");
+      const toggleAdminTokenBtn = document.getElementById("toggle-admin-token");
+      const authError = document.getElementById("auth-error");
+      const mainActions = document.getElementById("main-actions");
+      const adminMain = document.getElementById("admin-main");
+      const tenantsTbody = document.getElementById("tenants-tbody");
+
+      const tenantDialog = document.getElementById("tenant-dialog");
+      const tenantDialogTitle = document.getElementById("tenant-dialog-title");
+      const tenantForm = document.getElementById("tenant-form");
+      const formErrorSummary = document.getElementById("form-error-summary");
+      const saveTenantBtn = document.getElementById("save-tenant-btn");
+
+      const fId = document.getElementById("f-id");
+      const fName = document.getElementById("f-name");
+      const fSourceType = document.getElementById("f-source-type");
+      const fSourceConfig = document.getElementById("f-source-config");
+      const katrinaOnlyFields = document.getElementById("katrina-only-fields");
+      const ktOnlyFields = document.getElementById("kirkon-tapahtumat-only-fields");
+      const fKtOrgId = document.getElementById("f-kt-org-id");
+      const fKtBearerToken = document.getElementById("f-kt-bearer-token");
+      const toggleFKtBearerBtn = document.getElementById("toggle-f-kt-bearer");
+      const buildUrlBtn = document.getElementById("build-url-btn");
+      const fSrktunnus = document.getElementById("f-srktunnus");
+      const fSrknimi = document.getElementById("f-srknimi");
+      const fBaseUrl = document.getElementById("f-base-url");
+      const fEventsEndpoint = document.getElementById("f-events-endpoint");
+      const fGroupsEndpoint = document.getElementById("f-groups-endpoint");
+      const fTunnus = document.getElementById("f-tunnus");
+      const fPaaryhma = document.getElementById("f-paaryhma");
+      const fMockMode = document.getElementById("f-mock-mode");
+      const fPublicUrl = document.getElementById("f-public-url");
+      const fApiBearerKey = document.getElementById("f-api-bearer-key");
+      const fTunnusIssuer = document.getElementById("f-tunnus-issuer");
+      const fTunnusAudience = document.getElementById("f-tunnus-audience");
+      const authBearerFields = document.getElementById("auth-bearer-fields");
+      const authTunnusFields = document.getElementById("auth-tunnus-fields");
+      const toggleFBearerKeyBtn = document.getElementById("toggle-f-bearer-key");
+      const fMcpEnabled = document.getElementById("f-mcp-enabled");
+      const fEnabled = document.getElementById("f-enabled");
+      const fIsDefault = document.getElementById("f-is-default");
+      const toggleFTunnusBtn = document.getElementById("toggle-f-tunnus");
+
+      const deleteDialog = document.getElementById("delete-dialog");
+      const deleteDialogDesc = document.getElementById("delete-dialog-desc");
+      const testDialog = document.getElementById("test-dialog");
+      const testDialogBody = document.getElementById("test-dialog-body");
+
+      // Progressive fallback for closedby="any" light dismiss
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        const outside = (e, dialog) => {
+          const r = dialog.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+          let pressedOutside = false;
+          dialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dialog); });
+          dialog.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e, dialog)) dialog.close(); });
+        }
+      }
+
+      function setStatus(message, tone = "info") {
+        statusBanner.dataset.tone = tone;
+        statusBanner.textContent = message;
+      }
+
+      function getAuthHeaders(extra = {}) {
+        const headers = new Headers(extra);
+        if (oidcToken) {
+          headers.set("Authorization", `Bearer ${oidcToken}`);
+        } else if (adminToken) {
+          headers.set("X-Admin-Token", adminToken);
+        }
+        return headers;
+      }
+
+      async function apiFetch(path, options = {}) {
+        const headers = getAuthHeaders(options.headers || {});
+        if (options.body && !headers.has("Content-Type")) {
+          headers.set("Content-Type", "application/json");
+        }
+        const res = await fetch(`${apiBase}${path}`, { ...options, headers });
+        if (res.status === 401 || res.status === 403) {
+          let errMsg = res.status === 403
+            ? "Access denied: your account lacks the required admin group."
+            : "Admin credentials expired or invalid.";
+          try {
+            const errJson = await res.json();
+            if (errJson && errJson.detail) errMsg = String(errJson.detail);
+          } catch {}
+          sessionStorage.removeItem(TOKEN_KEY);
+          sessionStorage.removeItem(OIDC_TOKEN_KEY);
+          adminToken = "";
+          oidcToken = "";
+          showAuthGate(errMsg);
+          throw new Error("Unauthorized");
+        }
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const errJson = await res.json();
+            if (errJson && errJson.detail) {
+              detail = typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail);
+            }
+          } catch {}
+          throw new Error(detail);
+        }
+        return res.json();
+      }
+
+      function showAuthGate(errorMsg = "") {
+        authGate.hidden = false;
+        mainActions.hidden = true;
+        adminMain.hidden = true;
+        if (authConfig) {
+          oidcAuthSection.hidden = !(authConfig.oidc && authConfig.oidc.enabled);
+          legacyAuthSection.hidden = !authConfig.legacy_enabled;
+          if (authConfig.oidc && Array.isArray(authConfig.oidc.admin_groups)) {
+            oidcAdminGroupsHint.textContent = authConfig.oidc.admin_groups.join(", ");
+          }
+        }
+        authError.textContent = errorMsg;
+        if (authConfig && authConfig.oidc && authConfig.oidc.enabled) {
+          oidcLoginBtn.focus();
+        } else {
+          adminTokenInput.focus();
+        }
+      }
+
+      function showMainUI(status) {
+        authGate.hidden = true;
+        mainActions.hidden = false;
+        adminMain.hidden = false;
+        logoutBtn.hidden = !(status && status.auth_required);
+      }
+
+      function bindPasswordToggle(btn, input, showLabel, hideLabel) {
+        btn.addEventListener("click", () => {
+          const showing = input.type === "text";
+          input.type = showing ? "password" : "text";
+          btn.setAttribute("aria-pressed", String(!showing));
+          btn.setAttribute("aria-label", showing ? showLabel : hideLabel);
+          btn.textContent = showing ? "Show" : "Hide";
+        });
+      }
+
+      bindPasswordToggle(toggleAdminTokenBtn, adminTokenInput, "Show admin token", "Hide admin token");
+      bindPasswordToggle(toggleFTunnusBtn, fTunnus, "Show Katrina token", "Hide Katrina token");
+      bindPasswordToggle(toggleFBearerKeyBtn, fApiBearerKey, "Show bearer key", "Hide bearer key");
+      bindPasswordToggle(toggleFKtBearerBtn, fKtBearerToken, "Show upstream bearer token", "Hide upstream bearer token");
+
+      function getSelectedAuthMode() {
+        const checked = tenantForm.querySelector('input[name="auth_mode"]:checked');
+        return checked ? checked.value : "none";
+      }
+
+      function syncAuthModeVisibility() {
+        const mode = getSelectedAuthMode();
+        authBearerFields.hidden = mode !== "bearer";
+        authTunnusFields.hidden = mode !== "tunnus";
+      }
+
+      for (const radio of tenantForm.querySelectorAll('input[name="auth_mode"]')) {
+        radio.addEventListener("change", syncAuthModeVisibility);
+      }
+
+      document.getElementById("gen-bearer-key-btn").addEventListener("click", () => {
+        const bytes = new Uint8Array(24);
+        crypto.getRandomValues(bytes);
+        const key = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        fApiBearerKey.type = "text";
+        fApiBearerKey.value = key;
+        toggleFBearerKeyBtn.setAttribute("aria-pressed", "true");
+        toggleFBearerKeyBtn.setAttribute("aria-label", "Hide bearer key");
+        toggleFBearerKeyBtn.textContent = "Hide";
+      });
+
+      function createEl(tag, attrs = {}, text = "") {
+        const el = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === "className") el.className = v;
+          else el.setAttribute(k, v);
+        }
+        if (text) el.textContent = text;
+        return el;
+      }
+
+      function renderTenants(tenants) {
+        tenantsCache = tenants;
+        tenantsTbody.textContent = "";
+
+        if (!tenants.length) {
+          const tr = document.createElement("tr");
+          const td = createEl("td", { colspan: "6" }, "No tenants configured yet.");
+          tr.appendChild(td);
+          tenantsTbody.appendChild(tr);
+          return;
+        }
+
+        for (const t of tenants) {
+          const tr = document.createElement("tr");
+
+          // 1. Tenant Name & ID (sticky row header)
+          const th = createEl("th", { scope: "row" });
+          th.appendChild(document.createTextNode(t.name));
+          th.appendChild(createEl("span", { className: "subtext mono" }, `id: ${t.id}${t.is_default ? " (default)" : ""}`));
+          tr.appendChild(th);
+
+          // 2. Endpoint URL
+          const tdEndpoint = document.createElement("td");
+          tdEndpoint.appendChild(createEl("span", { className: "mono" }, t.base_url));
+          tdEndpoint.appendChild(createEl("span", { className: "subtext mono" }, `${t.events_endpoint} | ${t.groups_endpoint}`));
+          tr.appendChild(tdEndpoint);
+
+          // 3. Module IDs / Source
+          const tdIds = document.createElement("td");
+          const srcLabel = t.source_type || "katrina";
+          if (srcLabel === "katrina") {
+            const idsParts = [
+              `katrina | srktunnus: ${t.srktunnus || "—"}`,
+              `srknimi: ${t.srknimi || "—"}`,
+            ];
+            tdIds.appendChild(createEl("span", { className: "mono" }, idsParts.join(" / ")));
+            const tokenText = t.has_tunnus ? `tunnus: ${t.tunnus_masked}` : "tunnus: (none)";
+            const paaryhmaText = t.paaryhma ? ` | paaryhma: ${t.paaryhma}` : "";
+            tdIds.appendChild(createEl("span", { className: "subtext mono" }, `${tokenText}${paaryhmaText}`));
+          } else {
+            const cfg = t.source_config || {};
+            const orgPart = cfg.org_id ? ` | org: ${cfg.org_id}` : "";
+            const tokPart = cfg.has_bearer_token ? `token: ${cfg.bearer_token || "••••"}` : "token: (none)";
+            tdIds.appendChild(createEl("span", { className: "mono" }, `${srcLabel}${orgPart}`));
+            tdIds.appendChild(createEl("span", { className: "subtext mono" }, tokPart));
+          }
+          tr.appendChild(tdIds);
+
+          // 4. Status
+          const tdStatus = document.createElement("td");
+          const badge = createEl(
+            "span",
+            { className: `badge ${t.enabled ? "badge-ok" : "badge-off"}` },
+            t.enabled ? "Enabled" : "Disabled"
+          );
+          tdStatus.appendChild(badge);
+          const authSummary = t.auth_mode === "bearer"
+            ? `auth: bearer (${t.has_api_bearer_key ? t.api_bearer_key_masked : "unset"})`
+            : `auth: ${t.auth_mode || "none"}`;
+          const mcpSummary = t.mcp_enabled === false ? "MCP: off" : "MCP: on";
+          tdStatus.appendChild(createEl("span", { className: "subtext" }, `${authSummary} | ${mcpSummary} | mock: ${t.mock_mode}`));
+          tr.appendChild(tdStatus);
+
+          // 5. Sync & Cache
+          const tdSync = document.createElement("td");
+          tdSync.appendChild(document.createTextNode(`${t.cached_events_count} events (${t.sync_status || "idle"})`));
+          if (t.last_sync) {
+            tdSync.appendChild(createEl("span", { className: "subtext" }, `Synced: ${new Date(t.last_sync).toLocaleString()}`));
+          }
+          if (t.last_error) {
+            tdSync.appendChild(createEl("span", { className: "subtext", style: "color: var(--danger)" }, `Error: ${t.last_error}`));
+          }
+          tr.appendChild(tdSync);
+
+          // 6. Actions
+          const tdActions = document.createElement("td");
+          const actionsWrap = createEl("div", { className: "row-actions" });
+
+          const editBtn = createEl("button", { type: "button", className: "btn-sm" }, "Edit");
+          editBtn.addEventListener("click", () => openEditModal(t));
+
+          const testBtn = createEl("button", { type: "button", className: "btn-sm" }, "Test");
+          testBtn.addEventListener("click", () => testTenant(t.id, testBtn));
+
+          const syncBtn = createEl("button", { type: "button", className: "btn-sm" }, "Sync");
+          syncBtn.addEventListener("click", () => syncTenant(t.id, syncBtn));
+
+          const delBtn = createEl("button", { type: "button", className: "btn-sm btn-danger" }, "Delete");
+          delBtn.addEventListener("click", () => openDeleteModal(t));
+
+          actionsWrap.append(editBtn, testBtn, syncBtn, delBtn);
+          tdActions.appendChild(actionsWrap);
+          tr.appendChild(tdActions);
+
+          tenantsTbody.appendChild(tr);
+        }
+      }
+
+      async function loadTenants() {
+        try {
+          const data = await apiFetch("/tenants");
+          renderTenants(data);
+        } catch (err) {
+          if (err.message !== "Unauthorized") {
+            setStatus(`Failed to load tenants: ${err.message}`, "error");
+          }
+        }
+      }
+
+      function clearValidation() {
+        formErrorSummary.textContent = "";
+        for (const el of [fId, fName, fBaseUrl]) {
+          el.removeAttribute("aria-invalid");
+          const errEl = document.getElementById(`${el.id}-err`);
+          if (errEl) errEl.textContent = "";
+        }
+      }
+
+      function validateField(el) {
+        const errEl = document.getElementById(`${el.id}-err`);
+        if (!el.checkValidity()) {
+          el.setAttribute("aria-invalid", "true");
+          if (errEl) errEl.textContent = el.validationMessage;
+          return false;
+        }
+        el.removeAttribute("aria-invalid");
+        if (errEl) errEl.textContent = "";
+        return true;
+      }
+
+      for (const el of [fId, fName, fBaseUrl]) {
+        el.addEventListener("blur", () => validateField(el));
+        el.addEventListener("input", () => {
+          if (el.getAttribute("aria-invalid") === "true" && el.checkValidity()) {
+            el.removeAttribute("aria-invalid");
+            const errEl = document.getElementById(`${el.id}-err`);
+            if (errEl) errEl.textContent = "";
+          }
+        });
+      }
+
+      function syncSourceTypeVisibility() {
+        const isKatrina = fSourceType.value === "katrina";
+        katrinaOnlyFields.hidden = !isKatrina;
+        ktOnlyFields.hidden = isKatrina;
+        buildUrlBtn.hidden = !isKatrina;
+      }
+
+      fSourceType.addEventListener("change", syncSourceTypeVisibility);
+
+      // Build Katrina URL from srktunnus + srknimi (preserving custom server origin if entered)
+      document.getElementById("build-url-btn").addEventListener("click", () => {
+        let origin = "https://www.katrina.fi";
+        try {
+          if (fBaseUrl.value.trim()) {
+            origin = new URL(fBaseUrl.value.trim()).origin;
+          }
+        } catch {}
+        const unit = (fSrktunnus.value || "srk").trim();
+        const name = (fSrknimi.value || fId.value || "riihimaki").trim();
+        fBaseUrl.value = `${origin}/data/${encodeURIComponent(unit)}/${encodeURIComponent(name)}/lehteen`;
+        validateField(fBaseUrl);
+      });
+
+      function openCreateModal() {
+        editingTenantId = null;
+        tenantDialogTitle.textContent = "Add Tenant";
+        tenantForm.reset();
+        clearValidation();
+        fId.readOnly = false;
+        fSourceType.value = "katrina";
+        fKtOrgId.value = "";
+        fKtBearerToken.value = "";
+        fSourceConfig.value = "{}";
+        syncSourceTypeVisibility();
+        fEventsEndpoint.value = "lehteen.php";
+        fGroupsEndpoint.value = "paaryhmat.php";
+        fBaseUrl.value = "https://www.katrina.fi/data/srk//lehteen";
+        fSrktunnus.value = "srk";
+        fMockMode.value = "auto";
+        document.getElementById("auth-none").checked = true;
+        fApiBearerKey.value = "";
+        fTunnusIssuer.value = "";
+        fTunnusAudience.value = "";
+        syncAuthModeVisibility();
+        fMcpEnabled.checked = true;
+        fEnabled.checked = true;
+        fIsDefault.checked = false;
+        tenantDialog.showModal();
+        fId.focus();
+      }
+
+      function openEditModal(t) {
+        editingTenantId = t.id;
+        tenantDialogTitle.textContent = `Edit Tenant: ${t.name}`;
+        clearValidation();
+        fId.value = t.id;
+        fId.readOnly = true;
+        fName.value = t.name;
+        fSourceType.value = t.source_type || "katrina";
+        const cleanCfg = { ...(t.source_config || {}) };
+        fKtOrgId.value = cleanCfg.org_id || "";
+        fKtBearerToken.value = "";
+        delete cleanCfg.org_id;
+        delete cleanCfg.bearer_token;
+        delete cleanCfg.has_bearer_token;
+        fSourceConfig.value = JSON.stringify(cleanCfg);
+        syncSourceTypeVisibility();
+        fSrktunnus.value = t.srktunnus || "";
+        fSrknimi.value = t.srknimi || "";
+        fBaseUrl.value = t.base_url;
+        fEventsEndpoint.value = t.events_endpoint || "lehteen.php";
+        fGroupsEndpoint.value = t.groups_endpoint || "paaryhmat.php";
+        fTunnus.value = "";
+        fPaaryhma.value = t.paaryhma || "";
+        fMockMode.value = t.mock_mode || "auto";
+        fPublicUrl.value = t.public_url || "";
+        const authMode = t.auth_mode || "none";
+        const authRadio = tenantForm.querySelector(`input[name="auth_mode"][value="${authMode}"]`);
+        if (authRadio) authRadio.checked = true;
+        fApiBearerKey.value = "";
+        fTunnusIssuer.value = t.tunnus_issuer || "";
+        fTunnusAudience.value = t.tunnus_audience || "";
+        syncAuthModeVisibility();
+        fMcpEnabled.checked = t.mcp_enabled !== false;
+        fEnabled.checked = Boolean(t.enabled);
+        fIsDefault.checked = Boolean(t.is_default);
+        tenantDialog.showModal();
+        fName.focus();
+      }
+
+      tenantDialog.addEventListener("close", () => {
+        tenantDialog.returnValue = "";
+      });
+
+      document.getElementById("close-tenant-dialog").addEventListener("click", () => tenantDialog.close());
+      document.getElementById("cancel-tenant-btn").addEventListener("click", () => tenantDialog.close());
+      document.getElementById("new-tenant-btn").addEventListener("click", openCreateModal);
+
+      tenantForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const validAll = [fId, fName, fBaseUrl].map(validateField).every(Boolean);
+        if (!validAll) {
+          const firstInvalid = [fId, fName, fBaseUrl].find((el) => el.getAttribute("aria-invalid") === "true");
+          if (firstInvalid) firstInvalid.focus();
+          return;
+        }
+
+        saveTenantBtn.disabled = true;
+        formErrorSummary.textContent = "";
+
+        try {
+          let parsedSourceConfig = {};
+          const rawCfg = fSourceConfig.value.trim();
+          if (rawCfg) {
+            parsedSourceConfig = JSON.parse(rawCfg);
+            if (typeof parsedSourceConfig !== "object" || Array.isArray(parsedSourceConfig) || parsedSourceConfig === null) {
+              throw new Error("Source Adapter Config must be a JSON object.");
+            }
+          }
+          if (fSourceType.value === "kirkon-tapahtumat") {
+            const orgVal = fKtOrgId.value.trim();
+            if (orgVal) {
+              parsedSourceConfig.org_id = orgVal;
+            } else {
+              delete parsedSourceConfig.org_id;
+            }
+            const ktTok = fKtBearerToken.value.trim();
+            if (ktTok) {
+              parsedSourceConfig.bearer_token = ktTok;
+            }
+          }
+          const authMode = getSelectedAuthMode();
+          if (editingTenantId === null) {
+            if (authMode === "bearer" && !fApiBearerKey.value.trim()) {
+              formErrorSummary.textContent = "Please enter or generate an API bearer key when auth mode is 'bearer'.";
+              fApiBearerKey.focus();
+              saveTenantBtn.disabled = false;
+              return;
+            }
+            const payload = {
+              id: fId.value.trim(),
+              name: fName.value.trim(),
+              source_type: fSourceType.value,
+              source_config: parsedSourceConfig,
+              base_url: fBaseUrl.value.trim(),
+              srktunnus: fSrktunnus.value.trim() || null,
+              srknimi: fSrknimi.value.trim() || null,
+              tunnus: fTunnus.value,
+              paaryhma: fPaaryhma.value.trim() || null,
+              events_endpoint: fEventsEndpoint.value.trim() || "lehteen.php",
+              groups_endpoint: fGroupsEndpoint.value.trim() || "paaryhmat.php",
+              mock_mode: fMockMode.value,
+              auth_mode: authMode,
+              api_bearer_key: fApiBearerKey.value.trim(),
+              tunnus_issuer: fTunnusIssuer.value.trim() || null,
+              tunnus_audience: fTunnusAudience.value.trim() || null,
+              mcp_enabled: fMcpEnabled.checked,
+              enabled: fEnabled.checked,
+              is_default: fIsDefault.checked,
+              public_url: fPublicUrl.value.trim() || null,
+            };
+            await apiFetch("/tenants", { method: "POST", body: JSON.stringify(payload) });
+            setStatus(`Created tenant '${payload.id}'.`, "success");
+          } else {
+            const payload = {
+              name: fName.value.trim(),
+              source_type: fSourceType.value,
+              source_config: parsedSourceConfig,
+              base_url: fBaseUrl.value.trim(),
+              srktunnus: fSrktunnus.value.trim(),
+              srknimi: fSrknimi.value.trim(),
+              paaryhma: fPaaryhma.value.trim(),
+              events_endpoint: fEventsEndpoint.value.trim() || "lehteen.php",
+              groups_endpoint: fGroupsEndpoint.value.trim() || "paaryhmat.php",
+              mock_mode: fMockMode.value,
+              auth_mode: authMode,
+              tunnus_issuer: fTunnusIssuer.value.trim(),
+              tunnus_audience: fTunnusAudience.value.trim(),
+              mcp_enabled: fMcpEnabled.checked,
+              enabled: fEnabled.checked,
+              is_default: fIsDefault.checked,
+              public_url: fPublicUrl.value.trim(),
+            };
+            if (fTunnus.value !== "") {
+              payload.tunnus = fTunnus.value;
+            }
+            if (fApiBearerKey.value !== "") {
+              payload.api_bearer_key = fApiBearerKey.value.trim();
+            }
+            await apiFetch(`/tenants/${encodeURIComponent(editingTenantId)}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            setStatus(`Updated tenant '${editingTenantId}'.`, "success");
+          }
+          tenantDialog.close();
+          await loadTenants();
+        } catch (err) {
+          formErrorSummary.textContent = err.message;
+        } finally {
+          saveTenantBtn.disabled = false;
+        }
+      });
+
+      function openDeleteModal(t) {
+        pendingDeleteId = t.id;
+        deleteDialogDesc.textContent = `Delete tenant "${t.name}" (${t.id}) and all its cached events? This cannot be undone.`;
+        deleteDialog.showModal();
+      }
+
+      deleteDialog.addEventListener("close", async () => {
+        const action = deleteDialog.returnValue;
+        deleteDialog.returnValue = "";
+        const targetId = pendingDeleteId;
+        pendingDeleteId = null;
+
+        if (action === "delete" && targetId) {
+          try {
+            await apiFetch(`/tenants/${encodeURIComponent(targetId)}`, { method: "DELETE" });
+            setStatus(`Deleted tenant '${targetId}'.`, "success");
+            await loadTenants();
+          } catch (err) {
+            setStatus(`Failed to delete '${targetId}': ${err.message}`, "error");
+          }
+        }
+      });
+
+      async function syncTenant(tenantId, btn) {
+        btn.disabled = true;
+        setStatus(`Syncing '${tenantId}' from Katrina...`, "info");
+        try {
+          const res = await apiFetch(`/tenants/${encodeURIComponent(tenantId)}/sync`, { method: "POST" });
+          setStatus(`Synced ${res.events_count} events for '${tenantId}' (${res.backend}).`, "success");
+          await loadTenants();
+        } catch (err) {
+          setStatus(`Sync failed for '${tenantId}': ${err.message}`, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      document.getElementById("sync-all-btn").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        setStatus("Syncing all enabled tenants...", "info");
+        try {
+          const enabledTenants = tenantsCache.filter((t) => t.enabled);
+          let total = 0;
+          for (const t of enabledTenants) {
+            const res = await apiFetch(`/tenants/${encodeURIComponent(t.id)}/sync`, { method: "POST" });
+            total += res.events_count || 0;
+          }
+          setStatus(`Synced ${total} events across ${enabledTenants.length} enabled tenant(s).`, "success");
+          await loadTenants();
+        } catch (err) {
+          setStatus(`Batch sync error: ${err.message}`, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      async function testTenant(tenantId, btn) {
+        btn.disabled = true;
+        setStatus(`Testing Katrina connection for '${tenantId}'...`, "info");
+        try {
+          const res = await apiFetch(`/tenants/${encodeURIComponent(tenantId)}/test`, { method: "POST" });
+          testDialogBody.textContent = "";
+          const summary = createEl("p", {}, res.ok
+            ? `Connection succeeded in ${res.response_time_ms} ms (${res.mock_mode ? "mock mode" : "live Katrina"}).`
+            : `Connection failed (${res.response_time_ms} ms): ${res.error}`);
+          const pre = createEl("pre", { className: "diag-box" }, JSON.stringify(res, null, 2));
+          testDialogBody.append(summary, pre);
+          testDialog.showModal();
+          setStatus(res.ok ? `Connection test passed for '${tenantId}'.` : `Connection test failed for '${tenantId}'.`, res.ok ? "success" : "error");
+        } catch (err) {
+          setStatus(`Test failed: ${err.message}`, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      document.getElementById("close-test-dialog").addEventListener("click", () => testDialog.close());
+      document.getElementById("ok-test-dialog").addEventListener("click", () => testDialog.close());
+
+      function base64UrlEncode(bytes) {
+        let bin = "";
+        for (const b of bytes) bin += String.fromCharCode(b);
+        return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+
+      async function generatePkcePair() {
+        const verifierBytes = new Uint8Array(32);
+        crypto.getRandomValues(verifierBytes);
+        const verifier = base64UrlEncode(verifierBytes);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+        const challenge = base64UrlEncode(new Uint8Array(digest));
+        return { verifier, challenge };
+      }
+
+      function getRedirectUri() {
+        return `${window.location.origin}${window.location.pathname}`;
+      }
+
+      async function fetchOidcDiscovery(issuer) {
+        const res = await fetch(`${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`);
+        if (!res.ok) throw new Error(`OIDC discovery failed (HTTP ${res.status})`);
+        return res.json();
+      }
+
+      oidcLoginBtn.addEventListener("click", async () => {
+        if (!authConfig || !authConfig.oidc || !authConfig.oidc.enabled) return;
+        oidcLoginBtn.disabled = true;
+        authError.textContent = "";
+        try {
+          const disc = await fetchOidcDiscovery(authConfig.oidc.issuer);
+          const { verifier, challenge } = await generatePkcePair();
+          const stateBytes = new Uint8Array(16);
+          crypto.getRandomValues(stateBytes);
+          const state = base64UrlEncode(stateBytes);
+
+          sessionStorage.setItem(PKCE_VERIFIER_KEY, verifier);
+          sessionStorage.setItem(PKCE_STATE_KEY, state);
+
+          const authUrl = new URL(disc.authorization_endpoint);
+          authUrl.searchParams.set("response_type", "code");
+          authUrl.searchParams.set("client_id", authConfig.oidc.client_id);
+          authUrl.searchParams.set("redirect_uri", getRedirectUri());
+          authUrl.searchParams.set("scope", authConfig.oidc.scopes || "openid profile email groups");
+          authUrl.searchParams.set("state", state);
+          authUrl.searchParams.set("code_challenge", challenge);
+          authUrl.searchParams.set("code_challenge_method", "S256");
+
+          window.location.assign(authUrl.toString());
+        } catch (err) {
+          authError.textContent = `OIDC login failed: ${err.message}`;
+          oidcLoginBtn.disabled = false;
+        }
+      });
+
+      logoutBtn.addEventListener("click", () => {
+        sessionStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(OIDC_TOKEN_KEY);
+        adminToken = "";
+        oidcToken = "";
+        setStatus("Signed out.", "info");
+        showAuthGate();
+      });
+
+      authForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        adminToken = adminTokenInput.value.trim();
+        oidcToken = "";
+        if (!adminToken) {
+          authError.textContent = "Please enter the admin token.";
+          return;
+        }
+        try {
+          const status = await apiFetch("/auth/status");
+          authConfig = status;
+          if (status.authenticated) {
+            sessionStorage.setItem(TOKEN_KEY, adminToken);
+            authError.textContent = "";
+            showMainUI(status);
+            await loadTenants();
+          } else {
+            authError.textContent = "Invalid admin token.";
+          }
+        } catch {
+          authError.textContent = "Invalid admin token.";
+        }
+      });
+
+      async function handleOidcCallbackIfPresent(status) {
+        const params = new URLSearchParams(window.location.search);
+        const oauthError = params.get("error");
+        const code = params.get("code");
+        const state = params.get("state");
+        if (!oauthError && !code) return null;
+
+        // Clean query params from address bar
+        window.history.replaceState({}, document.title, window.location.pathname);
+
+        if (oauthError) {
+          return params.get("error_description") || `OIDC login error: ${oauthError}`;
+        }
+
+        const expectedState = sessionStorage.getItem(PKCE_STATE_KEY);
+        const verifier = sessionStorage.getItem(PKCE_VERIFIER_KEY);
+        sessionStorage.removeItem(PKCE_STATE_KEY);
+        sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+
+        if (!expectedState || !verifier || state !== expectedState) {
+          return "Invalid OIDC state or PKCE session.";
+        }
+        if (!status.oidc || !status.oidc.enabled) {
+          return "OIDC admin login is not enabled on the server.";
+        }
+
+        const disc = await fetchOidcDiscovery(status.oidc.issuer);
+        const body = new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: getRedirectUri(),
+          client_id: status.oidc.client_id,
+          code_verifier: verifier,
+        });
+        const tokRes = await fetch(disc.token_endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body,
+        });
+        const tokData = await tokRes.json();
+        if (!tokRes.ok) {
+          return tokData.error_description || tokData.error || "OIDC token exchange failed.";
+        }
+        const token = tokData.id_token || tokData.access_token;
+        if (!token) {
+          return "OIDC provider did not return a token.";
+        }
+        oidcToken = token;
+        adminToken = "";
+        sessionStorage.setItem(OIDC_TOKEN_KEY, oidcToken);
+        return null;
+      }
+
+      async function init() {
+        try {
+          let res = await fetch(`${apiBase}/auth/status`, { headers: getAuthHeaders() });
+          let status = await res.json();
+          authConfig = status;
+
+          const cbError = await handleOidcCallbackIfPresent(status);
+          if (cbError) {
+            showAuthGate(cbError);
+            return;
+          }
+
+          if (oidcToken || adminToken) {
+            res = await fetch(`${apiBase}/auth/status`, { headers: getAuthHeaders() });
+            status = await res.json();
+            authConfig = status;
+          }
+
+          if (status.auth_required && !status.authenticated) {
+            sessionStorage.removeItem(OIDC_TOKEN_KEY);
+            oidcToken = "";
+            showAuthGate(status.error || "");
+          } else {
+            showMainUI(status);
+            if (status.user && status.user.email) {
+              setStatus(`Signed in as ${status.user.email} (${(status.user.groups || []).join(", ")})`, "success");
+            }
+            await loadTenants();
+          }
+        } catch (err) {
+          setStatus(`Failed to initialize admin UI: ${err.message}`, "error");
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

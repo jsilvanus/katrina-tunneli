@@ -145,8 +145,8 @@ class ServiceAuth(BaseModel):
 
 
 class TunnusDiscoveryManifest(BaseModel):
-    id: str = "katrina-tunneli"
-    name: str = "Katrina Tunneli"
+    id: str = "simple-event-funnel"
+    name: str = "SiEvE"
     type: str = "events"
     venue: str = "all"
     url: str
@@ -175,6 +175,8 @@ class HealthStatus(BaseModel):
     katrina_upstream: KatrinaUpstreamStatus
     cache_status: CacheStatus
     timestamp: str
+    tenant_id: Optional[str] = None
+    tenants_count: Optional[int] = None
 
 
 class SyncResult(BaseModel):
@@ -182,3 +184,130 @@ class SyncResult(BaseModel):
     events_count: int
     synced_at: str
     backend: str
+    tenant_id: Optional[str] = None
+
+
+# --- Multi-Tenant & Admin Models ---
+
+class TenantConfig(BaseModel):
+    id: str = Field(..., pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")
+    name: str
+    source_type: Literal["katrina", "kirkon-tapahtumat"] = "katrina"
+    source_config: Dict[str, Any] = Field(default_factory=dict)
+    base_url: str
+    srktunnus: Optional[str] = None
+    srknimi: Optional[str] = None
+    tunnus: str = ""
+    paaryhma: Optional[str] = None
+    events_endpoint: str = "lehteen.php"
+    groups_endpoint: str = "paaryhmat.php"
+    mock_mode: Literal["auto", "always", "never"] = "auto"
+    auth_mode: Literal["none", "bearer", "tunnus"] = "none"
+    api_bearer_key: str = ""
+    tunnus_issuer: Optional[str] = None
+    tunnus_audience: Optional[str] = None
+    mcp_enabled: bool = True
+    enabled: bool = True
+    is_default: bool = False
+    public_url: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class TenantPublicInfo(BaseModel):
+    id: str
+    name: str
+    source_type: Literal["katrina", "kirkon-tapahtumat"] = "katrina"
+    is_default: bool
+    auth_mode: Literal["none", "bearer", "tunnus"] = "none"
+    mcp_enabled: bool = True
+    public_url: Optional[str] = None
+
+
+class TenantCreateRequest(BaseModel):
+    id: str = Field(..., pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$", description="Unique tenant slug (lowercase alphanumeric, - or _)")
+    name: str = Field(..., min_length=1, max_length=200)
+    source_type: Literal["katrina", "kirkon-tapahtumat"] = "katrina"
+    source_config: Dict[str, Any] = Field(default_factory=dict)
+    base_url: str = Field(..., min_length=1, description="Event source base URL")
+    srktunnus: Optional[str] = Field(None, max_length=64, description="Katrina organization unit ID (e.g. 'srk')")
+    srknimi: Optional[str] = Field(None, max_length=64, description="Katrina parish URL name (e.g. 'riihimaki')")
+    tunnus: str = Field("", description="Katrina www-module API token (?tunnus=...)")
+    paaryhma: Optional[str] = Field(None, max_length=64, description="Optional Katrina main group (paaryhma) ID filter")
+    events_endpoint: str = Field("lehteen.php", min_length=1, max_length=128)
+    groups_endpoint: str = Field("paaryhmat.php", min_length=1, max_length=128)
+    mock_mode: Literal["auto", "always", "never"] = "auto"
+    auth_mode: Literal["none", "bearer", "tunnus"] = "none"
+    api_bearer_key: str = Field("", description="Bearer key required when auth_mode='bearer'")
+    tunnus_issuer: Optional[str] = Field(None, description="OIDC issuer URL when auth_mode='tunnus'")
+    tunnus_audience: Optional[str] = Field(None, description="Expected JWT audience when auth_mode='tunnus'")
+    mcp_enabled: bool = Field(True, description="Enable public per-tenant MCP endpoint")
+    enabled: bool = True
+    is_default: bool = False
+    public_url: Optional[str] = None
+
+
+class TenantUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    source_type: Optional[Literal["katrina", "kirkon-tapahtumat"]] = None
+    source_config: Optional[Dict[str, Any]] = None
+    base_url: Optional[str] = Field(None, min_length=1)
+    srktunnus: Optional[str] = Field(None, max_length=64)
+    srknimi: Optional[str] = Field(None, max_length=64)
+    tunnus: Optional[str] = Field(None, description="Provide new token to update, or omit/null to keep existing")
+    paaryhma: Optional[str] = Field(None, max_length=64)
+    events_endpoint: Optional[str] = Field(None, min_length=1, max_length=128)
+    groups_endpoint: Optional[str] = Field(None, min_length=1, max_length=128)
+    mock_mode: Optional[Literal["auto", "always", "never"]] = None
+    auth_mode: Optional[Literal["none", "bearer", "tunnus"]] = None
+    api_bearer_key: Optional[str] = Field(None, description="Provide new bearer key to update, or omit/null to keep existing")
+    tunnus_issuer: Optional[str] = None
+    tunnus_audience: Optional[str] = None
+    mcp_enabled: Optional[bool] = None
+    enabled: Optional[bool] = None
+    is_default: Optional[bool] = None
+    public_url: Optional[str] = None
+
+
+class TenantAdminView(BaseModel):
+    id: str
+    name: str
+    source_type: Literal["katrina", "kirkon-tapahtumat"] = "katrina"
+    source_config: Dict[str, Any] = Field(default_factory=dict)
+    base_url: str
+    srktunnus: Optional[str] = None
+    srknimi: Optional[str] = None
+    has_tunnus: bool
+    tunnus_masked: str
+    paaryhma: Optional[str] = None
+    events_endpoint: str
+    groups_endpoint: str
+    mock_mode: Literal["auto", "always", "never"]
+    auth_mode: Literal["none", "bearer", "tunnus"]
+    has_api_bearer_key: bool
+    api_bearer_key_masked: str
+    tunnus_issuer: Optional[str] = None
+    tunnus_audience: Optional[str] = None
+    mcp_enabled: bool = True
+    enabled: bool
+    is_default: bool
+    public_url: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    sync_status: Optional[str] = None
+    cached_events_count: int = 0
+    last_sync: Optional[str] = None
+    last_error: Optional[str] = None
+
+
+class TenantTestResult(BaseModel):
+    tenant_id: str
+    ok: bool
+    reachable: bool
+    mock_mode: bool
+    events_count: int = 0
+    main_groups_count: int = 0
+    main_groups: List[Dict[str, Any]] = []
+    sample_events: List[str] = []
+    response_time_ms: Optional[float] = None
+    error: Optional[str] = None

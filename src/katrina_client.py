@@ -1,10 +1,12 @@
 import os
+import re
+import time
 import logging
 from datetime import datetime, timedelta
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 import httpx
 
-from .models import KatrinaRawEvent, KatrinaRoom
+from .models import KatrinaRawEvent, KatrinaRoom, TenantConfig
 
 logger = logging.getLogger("event-linker.katrina")
 
@@ -12,14 +14,62 @@ KATRINA_BASE_URL = os.getenv("KATRINA_BASE_URL", "https://www.katrina.fi/data/sr
 KATRINA_API_TOKEN = os.getenv("KATRINA_API_TOKEN", "")
 MOCK_MODE = os.getenv("KATRINA_MOCK_MODE", "auto")  # 'auto', 'always', 'never'
 
+_KATRINA_URL_RE = re.compile(r"/data/([^/]+)/([^/]+)/lehteen/?$")
+
+
+def parse_katrina_base_url(base_url: str) -> Tuple[Optional[str], Optional[str]]:
+    """Extracts (srktunnus, srknimi) from a Katrina www-module base URL if present."""
+    match = _KATRINA_URL_RE.search(base_url.strip().rstrip("/"))
+    if match:
+        return match.group(1), match.group(2)
+    return None, None
+
+
+def mask_token(token: str) -> str:
+    """Returns a safe masked representation of a Katrina API token."""
+    if not token:
+        return ""
+    if len(token) <= 4:
+        return "••••"
+    return "•" * min(8, len(token) - 4) + token[-4:]
+
 
 class KatrinaClient:
-    def __init__(self, base_url: str = KATRINA_BASE_URL, token: str = KATRINA_API_TOKEN):
+    def __init__(
+        self,
+        base_url: str = KATRINA_BASE_URL,
+        token: str = KATRINA_API_TOKEN,
+        events_endpoint: str = "lehteen.php",
+        groups_endpoint: str = "paaryhmat.php",
+        paaryhma: Optional[str] = None,
+        mock_mode: str = MOCK_MODE,
+        tenant_id: str = "riihimaki",
+        tenant_name: str = "Riihimäen seurakunta",
+    ):
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self.events_endpoint = (events_endpoint or "lehteen.php").lstrip("/")
+        self.groups_endpoint = (groups_endpoint or "paaryhmat.php").lstrip("/")
+        self.default_paaryhma = paaryhma or None
+        self.mock_mode = mock_mode or "auto"
+        self.tenant_id = tenant_id
+        self.tenant_name = tenant_name
         self._last_successful_sync: Optional[datetime] = None
         self._last_error: Optional[str] = None
         self._is_online = False
+
+    @classmethod
+    def from_tenant(cls, tenant: TenantConfig) -> "KatrinaClient":
+        return cls(
+            base_url=tenant.base_url,
+            token=tenant.tunnus,
+            events_endpoint=tenant.events_endpoint,
+            groups_endpoint=tenant.groups_endpoint,
+            paaryhma=tenant.paaryhma,
+            mock_mode=tenant.mock_mode,
+            tenant_id=tenant.id,
+            tenant_name=tenant.name,
+        )
 
     @property
     def is_configured(self) -> bool:
@@ -32,24 +82,25 @@ class KatrinaClient:
         paaryhma: Optional[str] = None,
     ) -> List[KatrinaRawEvent]:
         """
-        Fetches events from Katrina's lehteen.php endpoint.
+        Fetches events from Katrina's configured events endpoint (default: lehteen.php).
         Falls back to mock parish events if token is not configured or in auto-mock mode.
         """
-        if (MOCK_MODE == "always") or (MOCK_MODE == "auto" and not self.is_configured):
-            logger.info("Using simulated Katrina parish event feed (mock mode)")
+        if (self.mock_mode == "always") or (self.mock_mode == "auto" and not self.is_configured):
+            logger.info("Using simulated Katrina parish event feed (mock mode) for tenant=%s", self.tenant_id)
             self._is_online = True
             self._last_successful_sync = datetime.now()
             return self._generate_mock_events()
 
-        params = {"tunnus": self.token}
+        params: Dict[str, str] = {"tunnus": self.token}
         if start_date:
             params["alku"] = start_date
         if end_date:
             params["loppu"] = end_date
-        if paaryhma:
-            params["paaryhma"] = paaryhma
+        effective_paaryhma = paaryhma or self.default_paaryhma
+        if effective_paaryhma:
+            params["paaryhma"] = effective_paaryhma
 
-        url = f"{self.base_url}/lehteen.php"
+        url = f"{self.base_url}/{self.events_endpoint}"
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 res = await client.get(url, params=params)
@@ -57,7 +108,7 @@ class KatrinaClient:
                 data = res.json()
 
                 if not isinstance(data, list):
-                    logger.warning("Katrina returned non-list response: %s", type(data))
+                    logger.warning("Katrina returned non-list response for tenant=%s: %s", self.tenant_id, type(data))
                     return []
 
                 raw_events = [KatrinaRawEvent.model_validate(item) for item in data]
@@ -69,36 +120,104 @@ class KatrinaClient:
         except Exception as exc:
             self._is_online = False
             self._last_error = str(exc)
-            logger.error("Error communicating with Katrina ERP: %s", exc)
-            if MOCK_MODE == "auto":
-                logger.warning("Falling back to simulated events due to Katrina error")
+            logger.error("Error communicating with Katrina ERP for tenant=%s: %s", self.tenant_id, exc)
+            if self.mock_mode == "auto":
+                logger.warning("Falling back to simulated events due to Katrina error for tenant=%s", self.tenant_id)
                 return self._generate_mock_events()
             raise
 
     async def fetch_main_groups(self) -> List[Dict[str, str]]:
-        """Fetches main groups from paaryhmat.php"""
-        if not self.is_configured:
+        """Fetches main groups from configured groups endpoint (default: paaryhmat.php)."""
+        if (self.mock_mode == "always") or (self.mock_mode == "auto" and not self.is_configured):
             return [
-                {"id": "1", "paaryhma": "Riihimäen seurakunta"},
+                {"id": "1", "paaryhma": self.tenant_name},
                 {"id": "2", "paaryhma": "Keskuskirkko"},
                 {"id": "3", "paaryhma": "Pääskypolku"},
             ]
 
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                res = await client.get(f"{self.base_url}/paaryhmat.php", params={"tunnus": self.token})
+                res = await client.get(f"{self.base_url}/{self.groups_endpoint}", params={"tunnus": self.token})
                 res.raise_for_status()
                 return res.json()
         except Exception as exc:
-            logger.error("Error fetching main groups: %s", exc)
-            return [{"id": "1", "paaryhma": "Riihimäen seurakunta"}]
+            logger.error("Error fetching main groups for tenant=%s: %s", self.tenant_id, exc)
+            return [{"id": "1", "paaryhma": self.tenant_name}]
+
+    async def test_connection(self) -> Dict[str, Any]:
+        """Tests connectivity to the tenant's Katrina www-module endpoints without mutating cache."""
+        started = time.perf_counter()
+        is_mock = (self.mock_mode == "always") or (self.mock_mode == "auto" and not self.is_configured)
+        if is_mock:
+            events = self._generate_mock_events()
+            groups = await self.fetch_main_groups()
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            return {
+                "ok": True,
+                "reachable": True,
+                "mock_mode": True,
+                "events_count": len(events),
+                "main_groups_count": len(groups),
+                "main_groups": groups,
+                "sample_events": [e.otsikko for e in events[:5]],
+                "response_time_ms": elapsed_ms,
+                "error": None,
+            }
+
+        try:
+            params: Dict[str, str] = {"tunnus": self.token}
+            if self.default_paaryhma:
+                params["paaryhma"] = self.default_paaryhma
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                ev_res = await client.get(f"{self.base_url}/{self.events_endpoint}", params=params)
+                ev_res.raise_for_status()
+                ev_data = ev_res.json()
+                if not isinstance(ev_data, list):
+                    raise ValueError(f"Expected JSON list from {self.events_endpoint}, got {type(ev_data).__name__}")
+                raw_events = [KatrinaRawEvent.model_validate(item) for item in ev_data]
+
+                groups: List[Dict[str, Any]] = []
+                try:
+                    gr_res = await client.get(f"{self.base_url}/{self.groups_endpoint}", params={"tunnus": self.token})
+                    gr_res.raise_for_status()
+                    gr_data = gr_res.json()
+                    if isinstance(gr_data, list):
+                        groups = gr_data
+                except Exception as gr_exc:
+                    logger.warning("Main groups test failed for tenant=%s: %s", self.tenant_id, gr_exc)
+
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            return {
+                "ok": True,
+                "reachable": True,
+                "mock_mode": False,
+                "events_count": len(raw_events),
+                "main_groups_count": len(groups),
+                "main_groups": groups,
+                "sample_events": [e.otsikko for e in raw_events[:5]],
+                "response_time_ms": elapsed_ms,
+                "error": None,
+            }
+        except Exception as exc:
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            return {
+                "ok": False,
+                "reachable": False,
+                "mock_mode": False,
+                "events_count": 0,
+                "main_groups_count": 0,
+                "main_groups": [],
+                "sample_events": [],
+                "response_time_ms": elapsed_ms,
+                "error": str(exc),
+            }
 
     def get_health(self) -> Dict[str, Any]:
         return {
             "reachable": self._is_online,
             "last_successful_sync": self._last_successful_sync.isoformat() if self._last_successful_sync else None,
             "last_error": self._last_error,
-            "mock_mode": not self.is_configured or MOCK_MODE == "always",
+            "mock_mode": (self.mock_mode == "always") or (self.mock_mode == "auto" and not self.is_configured),
         }
 
     def _generate_mock_events(self) -> List[KatrinaRawEvent]:
