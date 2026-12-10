@@ -44,5 +44,5 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/jsilvanus/katrina-tunneli:latest
-            ghcr.io/jsilvanus/katrina-tunneli:${{ github.sha }}
+            ghcr.io/jsilvanus/simple-event-funnel:latest
+            ghcr.io/jsilvanus/simple-event-funnel:${{ github.sha }}
