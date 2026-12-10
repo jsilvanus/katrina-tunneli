@@ -35,6 +35,9 @@ class TunnusDiscoveryClient:
 
     @staticmethod
     def _resolve_config() -> Optional[Dict[str, str]]:
+        # DISCOVERY_ENABLED=false turns off the Tunnus registration without removing the client secrets.
+        if os.getenv("DISCOVERY_ENABLED", "true").strip().lower() in ("0", "false", "no", "off"):
+            return None
         client_id = os.getenv("TUNNUS_CLIENT_ID", "").strip()
         client_secret = os.getenv("TUNNUS_CLIENT_SECRET", "").strip()
         if not client_id or not client_secret:
