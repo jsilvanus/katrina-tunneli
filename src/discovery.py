@@ -1,5 +1,5 @@
 # NOTE: The Tunnus discovery client in this file is used by simple-event-funnel (SiEvE).
-# A copy lives in riksunsrk-side tunnus-packages (python/tunnus-discovery). If a Python
+# A copy lives in jsilvanus/tunnus-packages (python/tunnus-discovery). If a Python
 # discovery client is ever published upstream, configure SiEvE to use that package
 # instead of this module. Until then this file stays as is.
 import os
